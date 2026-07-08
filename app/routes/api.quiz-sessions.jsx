@@ -1,12 +1,23 @@
 import { json } from "@remix-run/node";
 import prisma from "../db.server";
+import { rateLimit, getClientIp } from "../utils/rate-limit.server";
 
 /**
  * Storefront API for quiz sessions
- * POST /api/quiz-sessions/start - Start a new quiz session
- * POST /api/quiz-sessions/answer - Record an answer selection
- * POST /api/quiz-sessions/complete - Mark session as completed
+ * POST /api/quiz-sessions {action: "impression"} - Track a quiz view
+ * POST /api/quiz-sessions {action: "start"} - Start a new quiz session
+ * POST /api/quiz-sessions {action: "answer"} - Record an answer selection
+ * POST /api/quiz-sessions {action: "complete"} - Mark session as completed
+ *
+ * Public (called by the theme widget). impression/start require a shop
+ * parameter that must match the quiz owner; answer/complete are keyed by
+ * the unguessable session_id and validated against the stored session.
  */
+
+// Basic shape guard for the myshopify domain sent by the widget
+function isValidShopDomain(shop) {
+  return typeof shop === "string" && /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i.test(shop);
+}
 
 // CORS headers
 const corsHeaders = {
@@ -35,6 +46,16 @@ export async function loader({ request }) {
 
 export async function action({ request }) {
   const { method } = request;
+
+  if (!rateLimit(`sessions:${getClientIp(request)}`, 120, 60 * 1000)) {
+    return json({
+      success: false,
+      error: "Too many requests"
+    }, {
+      status: 429,
+      headers: { ...corsHeaders, "Retry-After": "60" },
+    });
+  }
 
   try {
     const data = await request.json();
@@ -84,12 +105,12 @@ export async function action({ request }) {
  * Track quiz impression (view)
  */
 async function handleImpression(data) {
-  const { quiz_id } = data;
+  const { quiz_id, shop } = data;
 
-  if (!quiz_id) {
+  if (!quiz_id || !isValidShopDomain(shop)) {
     return json({
       success: false,
-      error: "quiz_id is required"
+      error: "quiz_id and shop are required"
     }, {
       status: 400,
       headers: corsHeaders
@@ -108,10 +129,10 @@ async function handleImpression(data) {
   }
 
   try {
-    // Find quiz to get shop
     const quiz = await prisma.quiz.findFirst({
       where: {
         quiz_id: parsedQuizId,
+        shop: shop.toLowerCase(),
         deleted_at: null,
       },
     });
@@ -150,12 +171,12 @@ async function handleImpression(data) {
  * Start a new quiz session
  */
 async function handleStart(data) {
-  const { quiz_id, customer_id, page_url, user_agent } = data;
+  const { quiz_id, shop, customer_id, page_url, user_agent } = data;
 
-  if (!quiz_id) {
+  if (!quiz_id || !isValidShopDomain(shop)) {
     return json({
       success: false,
-      error: "quiz_id is required"
+      error: "quiz_id and shop are required"
     }, {
       status: 400,
       headers: corsHeaders
@@ -174,10 +195,11 @@ async function handleStart(data) {
     });
   }
 
-  // Verify quiz exists (allow both active and draft for testing)
+  // Verify quiz exists for this shop
   const quiz = await prisma.quiz.findFirst({
     where: {
       quiz_id: parsedQuizId,
+      shop: shop.toLowerCase(),
       deleted_at: null,
     },
   });
@@ -219,7 +241,9 @@ async function handleStart(data) {
   if (!session) {
     session = await prisma.quizSession.create({
       data: {
-        session_id: `session-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+        // crypto-random: the session_id acts as the bearer credential for
+        // the answer/complete actions, so it must not be guessable
+        session_id: `session-${crypto.randomUUID()}`,
         quiz_id: parsedQuizId,
         shop: quiz.shop,
         customer_id: customer_id || null,
@@ -303,6 +327,21 @@ async function handleAnswer(data) {
     });
   }
 
+  // The answer must belong to the same shop and quiz as the session —
+  // otherwise a caller could attach arbitrary answers to a session
+  if (
+    answer.question.shop !== session.shop ||
+    answer.question.quiz_id !== session.quiz_id
+  ) {
+    return json({
+      success: false,
+      error: "Answer does not belong to this quiz"
+    }, {
+      status: 400,
+      headers: corsHeaders
+    });
+  }
+
   // Check if answer already recorded for this question in this session
   const existing = await prisma.answerSelection.findFirst({
     where: {
@@ -363,7 +402,32 @@ async function handleComplete(data) {
     });
   }
 
-  // Update session
+  // Verify session exists before updating (update() throws on missing rows)
+  const existingSession = await prisma.quizSession.findUnique({
+    where: { session_id },
+  });
+
+  if (!existingSession) {
+    return json({
+      success: false,
+      error: "Session not found"
+    }, {
+      status: 404,
+      headers: corsHeaders
+    });
+  }
+
+  // Idempotent: completing an already-completed session must not inflate
+  // the daily completion count
+  if (existingSession.is_completed) {
+    return json({
+      success: true,
+      message: "Quiz session already completed"
+    }, {
+      headers: corsHeaders
+    });
+  }
+
   const session = await prisma.quizSession.update({
     where: { session_id },
     data: {

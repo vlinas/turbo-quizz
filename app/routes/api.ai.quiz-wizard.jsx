@@ -1,3 +1,4 @@
+import { authenticate } from "../shopify.server";
 import { getClaudeClient } from "../utils/claude.server";
 
 // Vision-capable model for wizard — analyzes product images + text
@@ -23,6 +24,11 @@ export async function action({ request }) {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
+
+  // Admin-only: called from the AI wizard in the admin, never from the
+  // storefront widget. Uses a vision model, so unauthenticated access
+  // would be an expensive OpenAI cost leak.
+  await authenticate.admin(request);
 
   let body;
   try {

@@ -1,4 +1,6 @@
+import prisma from "../db.server";
 import { getClaudeClient, CLAUDE_MODEL } from "../utils/claude.server";
+import { rateLimit, getClientIp } from "../utils/rate-limit.server";
 
 // CORS headers for widget access
 const corsHeaders = {
@@ -6,6 +8,9 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type",
 };
+
+const MAX_ANSWERS = 20;
+const MAX_FIELD_LENGTH = 300;
 
 export async function loader({ request }) {
   if (request.method === "OPTIONS") {
@@ -26,21 +31,64 @@ export async function action({ request }) {
     return new Response("Invalid JSON", { status: 400, headers: corsHeaders });
   }
 
-  const { answers, products, quizTitle } = body;
+  if (!rateLimit(`ai-copy:${getClientIp(request)}`, 10, 60 * 1000)) {
+    return new Response("Too many requests", {
+      status: 429,
+      headers: { ...corsHeaders, "Retry-After": "60" },
+    });
+  }
 
-  if (!answers || !Array.isArray(answers) || answers.length === 0) {
+  const { answers, products, quiz_id, shop } = body;
+
+  if (!answers || !Array.isArray(answers) || answers.length === 0 || answers.length > MAX_ANSWERS) {
     return new Response("answers array is required", { status: 400, headers: corsHeaders });
   }
+
+  // Every call must reference a real quiz on a real shop — otherwise this
+  // endpoint is an open LLM proxy anyone can burn credits on
+  const parsedQuizId = parseInt(quiz_id, 10);
+  if (
+    isNaN(parsedQuizId) ||
+    typeof shop !== "string" ||
+    !/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i.test(shop)
+  ) {
+    return new Response("quiz_id and shop are required", { status: 400, headers: corsHeaders });
+  }
+
+  const quiz = await prisma.quiz.findFirst({
+    where: {
+      quiz_id: parsedQuizId,
+      shop: shop.toLowerCase(),
+      deleted_at: null,
+    },
+    select: { title: true },
+  });
+
+  if (!quiz) {
+    return new Response("Quiz not found", { status: 404, headers: corsHeaders });
+  }
+
+  const quizTitle = quiz.title;
 
   const openai = getClaudeClient();
 
   const answersText = answers
-    .map((a) => `- ${a.question}: ${a.answer}`)
+    .map((a) => {
+      const q = String(a?.question || "").substring(0, MAX_FIELD_LENGTH);
+      const ans = String(a?.answer || "").substring(0, MAX_FIELD_LENGTH);
+      return `- ${q}: ${ans}`;
+    })
     .join("\n");
 
   const productsText =
-    products && products.length > 0
-      ? `\n\nRecommended products:\n${products.map((p) => `- ${p.title}${p.price ? ` ($${p.price})` : ""}`).join("\n")}`
+    products && Array.isArray(products) && products.length > 0
+      ? `\n\nRecommended products:\n${products
+          .slice(0, 8)
+          .map((p) => {
+            const title = String(p?.title || "").substring(0, MAX_FIELD_LENGTH);
+            return `- ${title}${p?.price ? ` ($${String(p.price).substring(0, 20)})` : ""}`;
+          })
+          .join("\n")}`
       : "";
 
   const prompt = `You are a personalized shopping assistant. A customer just completed a product quiz${quizTitle ? ` called "${quizTitle}"` : ""}.

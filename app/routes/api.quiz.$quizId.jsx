@@ -1,10 +1,14 @@
 import { json } from "@remix-run/node";
 import prisma from "../db.server";
 import { unauthenticated } from "../shopify.server";
+import { rateLimit, getClientIp } from "../utils/rate-limit.server";
 
 /**
  * Storefront API to fetch quiz data
- * GET /api/quiz/:quizId - Get quiz with questions and answers (no authentication)
+ * GET /api/quiz/:quizId?shop=store.myshopify.com
+ *
+ * Public (called by the theme widget), but scoped: the shop parameter must
+ * match the quiz owner, so quizzes can't be enumerated across shops.
  *
  * This API enriches stored product/collection data with handles and images
  * for backwards compatibility with data saved before those fields were fetched.
@@ -135,6 +139,38 @@ async function enrichCollectionsWithHandles(collections, shop, admin) {
 
 export async function loader({ params, request }) {
   const { quizId } = params;
+  const url = new URL(request.url);
+  const shop = url.searchParams.get("shop");
+
+  if (!rateLimit(`quiz:${getClientIp(request)}`, 60, 60 * 1000)) {
+    return json(
+      { success: false, error: "Too many requests" },
+      {
+        status: 429,
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Retry-After": "60",
+        },
+      }
+    );
+  }
+
+  if (!shop || !/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i.test(shop)) {
+    return json(
+      {
+        success: false,
+        error: "shop parameter is required",
+      },
+      {
+        status: 400,
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods": "GET, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type",
+        }
+      }
+    );
+  }
 
   if (!quizId) {
     return json(
@@ -178,6 +214,7 @@ export async function loader({ params, request }) {
     const quiz = await prisma.quiz.findFirst({
       where: {
         quiz_id: parsedQuizId,
+        shop: shop.toLowerCase(),
         deleted_at: null,
       },
       include: {

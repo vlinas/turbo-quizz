@@ -31,11 +31,23 @@
     throw lastError;
   }
 
+  // Escape untrusted strings before interpolating into HTML templates
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   class Quizza {
     constructor(container) {
       this.container = container;
       this.quizId = container.dataset.quizId;
       this.appUrl = container.dataset.appUrl;
+      // myshopify domain — required by the app APIs to scope requests
+      this.shop = container.dataset.shop || window.Shopify?.shop || '';
       this.quiz = null;
       this.sessionId = null;
       this.currentQuestionIndex = 0;
@@ -139,8 +151,7 @@
       if (wasCompleted) {
         // Fetch quiz data first to apply custom CSS and theme settings
         try {
-          const cacheBuster = Date.now();
-          const url = `${this.appUrl}/api/quiz/${this.quizId}?cb=${cacheBuster}`;
+          const url = `${this.appUrl}/api/quiz/${this.quizId}?shop=${encodeURIComponent(this.shop)}`;
           const response = await fetch(url);
           const data = await response.json();
           if (data.success && data.quiz) {
@@ -215,9 +226,7 @@
     async loadQuiz() {
       // Don't show loading state - keep it seamless
       try {
-        // Add cache busting parameter to prevent browser caching old quiz data
-        const cacheBuster = Date.now();
-        const url = `${this.appUrl}/api/quiz/${this.quizId}?cb=${cacheBuster}`;
+        const url = `${this.appUrl}/api/quiz/${this.quizId}?shop=${encodeURIComponent(this.shop)}`;
 
         const response = await fetch(url);
         const data = await response.json();
@@ -270,6 +279,7 @@
           body: JSON.stringify({
             action: 'start',
             quiz_id: this.quizId,
+            shop: this.shop,
             customer_id: customerId ? String(customerId) : null,
             page_url: window.location.href,
             user_agent: navigator.userAgent,
@@ -299,6 +309,7 @@
           body: JSON.stringify({
             action: 'impression',
             quiz_id: this.quizId,
+            shop: this.shop,
           }),
         });
       } catch (error) {
@@ -565,15 +576,22 @@
     }
 
     async fetchPoolMatch(answersContext, pool, poolType) {
+      // The server loads the candidate pool from the quiz record itself;
+      // the local pool is only used as a fallback when matching fails.
       try {
         const response = await fetch(`${this.appUrl}/api/ai/product-match`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ answers: answersContext, pool, poolType, maxResults: 4 }),
+          body: JSON.stringify({
+            quiz_id: this.quizId,
+            shop: this.shop,
+            answers: answersContext,
+            maxResults: 4,
+          }),
         });
         if (!response.ok) throw new Error('Match failed');
         const data = await response.json();
-        return data.items || pool.slice(0, 4);
+        return (data.items && data.items.length > 0) ? data.items : pool.slice(0, 4);
       } catch (err) {
         console.error('[Quizza AI] Pool match error:', err);
         return pool.slice(0, 4);
@@ -612,13 +630,15 @@
         const imageUrl = item.image || '';
         const handle = item.handle || '';
         const price = item.price || '';
-        const href = poolType === 'collections' ? `/collections/${handle}` : `/products/${handle}`;
+        const href = poolType === 'collections'
+          ? `/collections/${encodeURIComponent(handle)}`
+          : `/products/${encodeURIComponent(handle)}`;
 
         card.innerHTML = `
-          ${imageUrl ? `<img src="${imageUrl}" alt="${item.title}" class="quizza-product-image" />` : ''}
+          ${imageUrl ? `<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(item.title)}" class="quizza-product-image" />` : ''}
           <div class="quizza-product-info">
-            <h3 class="quizza-product-title">${item.title}</h3>
-            ${price && poolType !== 'collections' ? `<p class="quizza-product-price">$${price}</p>` : ''}
+            <h3 class="quizza-product-title">${escapeHtml(item.title)}</h3>
+            ${price && poolType !== 'collections' ? `<p class="quizza-product-price">$${escapeHtml(price)}</p>` : ''}
             ${handle ? `<a href="${href}" class="quizza-shop-now-btn">Shop Now</a>` : ''}
           </div>
         `;
@@ -644,7 +664,8 @@
           body: JSON.stringify({
             answers: answersContext,
             products,
-            quizTitle: this.quiz.title || '',
+            quiz_id: this.quizId,
+            shop: this.shop,
           }),
         });
 
@@ -707,8 +728,8 @@
           body: JSON.stringify({
             answers: answersContext,
             products,
-            quizTitle: this.quiz.quiz_title || this.quiz.title || '',
-            shop: this.quiz.shop,
+            quiz_id: this.quizId,
+            shop: this.shop,
           }),
         });
 
@@ -758,16 +779,16 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             answers: answersContext,
-            quizId: this.quizId,
-            shop: this.quiz.shop,
-            maxProducts: 4,
+            quiz_id: this.quizId,
+            shop: this.shop,
+            maxResults: 4,
           }),
         });
 
         if (!response.ok) return;
         const data = await response.json();
 
-        if (!data.products || data.products.length === 0) return;
+        if (!data.items || data.items.length === 0) return;
 
         // Render AI-selected products as "AI Picks for You" section
         const aiProductsEl = document.createElement('div');
@@ -782,7 +803,7 @@
         const grid = document.createElement('div');
         grid.className = 'quizza-products-grid quizza-grid-cols-2';
 
-        data.products.forEach((product) => {
+        data.items.forEach((product) => {
           const card = document.createElement('div');
           card.className = 'quizza-product-card';
           const imageUrl = product.image || '';
@@ -790,11 +811,11 @@
           const handle = product.handle || '';
 
           card.innerHTML = `
-            ${imageUrl ? `<img src="${imageUrl}" alt="${product.title}" class="quizza-product-image" />` : ''}
+            ${imageUrl ? `<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(product.title)}" class="quizza-product-image" />` : ''}
             <div class="quizza-product-info">
-              <h3 class="quizza-product-title">${product.title}</h3>
-              ${price ? `<p class="quizza-product-price">$${price}</p>` : ''}
-              ${handle ? `<a href="/products/${handle}" class="quizza-shop-now-btn">Shop Now</a>` : ''}
+              <h3 class="quizza-product-title">${escapeHtml(product.title)}</h3>
+              ${price ? `<p class="quizza-product-price">$${escapeHtml(price)}</p>` : ''}
+              ${handle ? `<a href="/products/${encodeURIComponent(handle)}" class="quizza-shop-now-btn">Shop Now</a>` : ''}
             </div>
           `;
           grid.appendChild(card);
@@ -866,9 +887,11 @@
       const backgroundColor = style.backgroundColor || 'transparent';
       const textColor = style.textColor || 'inherit';
 
+      // actionData.html is merchant-authored and intentionally rendered raw;
+      // plain text results are escaped
       return `
-        <div class="quizza-text-result" style="background-color: ${backgroundColor}; color: ${textColor};">
-          ${actionData.html || `<p>${actionData.text}</p>`}
+        <div class="quizza-text-result" style="background-color: ${escapeHtml(backgroundColor)}; color: ${escapeHtml(textColor)};">
+          ${actionData.html || `<p>${escapeHtml(actionData.text)}</p>`}
         </div>
       `;
     }
@@ -893,7 +916,7 @@
 
       return `
         <div class="quizza-products-result">
-          <div class="quizza-custom-text">${customText}</div>
+          <div class="quizza-custom-text">${escapeHtml(customText)}</div>
           <div class="quizza-products-grid quizza-grid-cols-${gridColumns}">
             ${products
               .map((product) => {
@@ -911,11 +934,11 @@
 
                 return `
                   <div class="quizza-product-card">
-                    ${imageUrl ? `<img src="${imageUrl}" alt="${product.title}" class="quizza-product-image" />` : ''}
+                    ${imageUrl ? `<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(product.title)}" class="quizza-product-image" />` : ''}
                     <div class="quizza-product-info">
-                      <h3 class="quizza-product-title">${product.title}</h3>
-                      ${price ? `<p class="quizza-product-price">$${price}</p>` : ''}
-                      ${handle ? `<a href="/products/${handle}" class="quizza-shop-now-btn">Shop Now</a>` : ''}
+                      <h3 class="quizza-product-title">${escapeHtml(product.title)}</h3>
+                      ${price ? `<p class="quizza-product-price">$${escapeHtml(price)}</p>` : ''}
+                      ${handle ? `<a href="/products/${encodeURIComponent(handle)}" class="quizza-shop-now-btn">Shop Now</a>` : ''}
                     </div>
                   </div>
                 `;
@@ -937,7 +960,7 @@
 
       return `
         <div class="quizza-collections-result">
-          <div class="quizza-custom-text">${customText}</div>
+          <div class="quizza-custom-text">${escapeHtml(customText)}</div>
           <div class="quizza-products-grid quizza-grid-cols-${gridColumns}">
             ${collections
               .map((collection) => {
@@ -949,10 +972,10 @@
 
                 return `
                   <div class="quizza-product-card">
-                    ${imageUrl ? `<img src="${imageUrl}" alt="${collection.title}" class="quizza-product-image" />` : ''}
+                    ${imageUrl ? `<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(collection.title)}" class="quizza-product-image" />` : ''}
                     <div class="quizza-product-info">
-                      <h3 class="quizza-product-title">${collection.title}</h3>
-                      ${handle ? `<a href="/collections/${handle}" class="quizza-shop-now-btn">Shop Now</a>` : ''}
+                      <h3 class="quizza-product-title">${escapeHtml(collection.title)}</h3>
+                      ${handle ? `<a href="/collections/${encodeURIComponent(handle)}" class="quizza-shop-now-btn">Shop Now</a>` : ''}
                     </div>
                   </div>
                 `;

@@ -1,3 +1,4 @@
+import { authenticate } from "../shopify.server";
 import { getClaudeClient, CLAUDE_MODEL } from "../utils/claude.server";
 
 const corsHeaders = {
@@ -20,6 +21,10 @@ export async function action({ request }) {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
+
+  // Admin-only: called from the quiz editor, never from the storefront
+  // widget. Without auth anyone could burn OpenAI credits.
+  await authenticate.admin(request);
 
   let body;
   try {
