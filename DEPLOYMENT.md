@@ -94,3 +94,17 @@ Then re-run your deployment with the explicit config flag.
 4. **Review deployment output** - Confirm the app name and URL match your intention
 5. **Keep .env files separate** - We maintain `.env.production` and `.env.staging`
 6. **Version control** - Both `.toml` config files are tracked in git
+
+## Environment Variables
+
+Beyond the standard Shopify variables (`SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`,
+`SHOPIFY_APP_URL`, `SCOPES`, `DATABASE_URL`), the app uses:
+
+- `OPENAI_API_KEY` — required for AI quiz generation, product matching, and result copy
+- `THEME_EXTENSION_ID` — the quiz-widget theme app extension UUID (shown after
+  `shopify app deploy`). When set, the quiz page's "Open Theme Editor" button
+  deep-links with the Quiz Widget block pre-added.
+- `MANTLE_APP_ID` / `MANTLE_API_KEY` — optional, Mantle analytics
+- `DISCORD_WEBHOOK_URL` — optional, lifecycle notifications
+- `SKIP_BILLING=true` — dev/staging only, bypasses Shopify billing
+- `BILLING_TEST_MODE` — set to `false` in production to create real charges

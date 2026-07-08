@@ -59,6 +59,7 @@ export async function action({ request }) {
     where: {
       quiz_id: parsedQuizId,
       shop: shop.toLowerCase(),
+      is_active: true,
       deleted_at: null,
     },
     select: { title: true },

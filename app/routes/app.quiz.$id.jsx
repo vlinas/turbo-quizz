@@ -288,7 +288,17 @@ export const loader = async ({ request, params }) => {
     days,
   };
 
-  return json({ quiz, analytics, answerStats: answerStatsWithPercentages, answerRevenue, shopCurrency });
+  return json({
+    quiz,
+    analytics,
+    answerStats: answerStatsWithPercentages,
+    answerRevenue,
+    shopCurrency,
+    shop: session.shop,
+    // Theme app extension UUID (from `shopify app deploy`); enables the
+    // deep link that pre-adds the quiz block in the theme editor
+    themeExtensionId: process.env.THEME_EXTENSION_ID || null,
+  });
 };
 
 export const action = async ({ request, params }) => {
@@ -320,6 +330,32 @@ export const action = async ({ request, params }) => {
       success: false,
       error: "Quiz not found",
     }, { status: 404 });
+  }
+
+  if (actionType === "toggle_active") {
+    try {
+      const updated = await prisma.quiz.update({
+        where: { id: quiz.id },
+        data: { is_active: !quiz.is_active },
+      });
+      return json({ success: true, action: "toggled_active", is_active: updated.is_active });
+    } catch (error) {
+      console.error("Error toggling quiz status:", error);
+      return json({ success: false, error: "Failed to update quiz status" }, { status: 500 });
+    }
+  }
+
+  if (actionType === "toggle_retake") {
+    try {
+      const updated = await prisma.quiz.update({
+        where: { id: quiz.id },
+        data: { allow_retake: !quiz.allow_retake },
+      });
+      return json({ success: true, action: "toggled_retake", allow_retake: updated.allow_retake });
+    } catch (error) {
+      console.error("Error toggling retake setting:", error);
+      return json({ success: false, error: "Failed to update retake setting" }, { status: 500 });
+    }
   }
 
   if (actionType === "update_pool") {
@@ -901,7 +937,7 @@ const getCurrencySymbol = (currencyCode) => {
 };
 
 export default function QuizBuilder() {
-  const { quiz, analytics, answerStats, answerRevenue, shopCurrency } = useLoaderData();
+  const { quiz, analytics, answerStats, answerRevenue, shopCurrency, shop, themeExtensionId } = useLoaderData();
   const navigate = useNavigate();
   const submit = useSubmit();
   const actionData = useActionData();
@@ -1209,6 +1245,11 @@ export default function QuizBuilder() {
     <Frame>
       <Page
         title={quiz.title}
+        titleMetadata={
+          quiz.is_active
+            ? <Badge tone="success">Active</Badge>
+            : <Badge tone="attention">Draft</Badge>
+        }
         backAction={{ content: "Quizzes", onAction: () => navigate("/app") }}
         primaryAction={{
           content: "Save",
@@ -1217,6 +1258,22 @@ export default function QuizBuilder() {
           loading: isSubmitting,
         }}
         secondaryActions={[
+          {
+            content: quiz.is_active ? "Deactivate quiz" : "Activate quiz",
+            onAction: () => {
+              const formData = new FormData();
+              formData.append("_action", "toggle_active");
+              submit(formData, { method: "post" });
+            },
+          },
+          {
+            content: quiz.allow_retake ? "Disable customer retakes" : "Enable customer retakes",
+            onAction: () => {
+              const formData = new FormData();
+              formData.append("_action", "toggle_retake");
+              submit(formData, { method: "post" });
+            },
+          },
           {
             content: "Delete quiz",
             destructive: true,
@@ -1518,11 +1575,16 @@ export default function QuizBuilder() {
                       Add Quiz Widget to your theme
                     </Text>
                     <Text as="p" variant="bodySm" tone="subdued">
-                      Click below to open the Theme Editor, then add the "Quiz Widget" app block to any page
+                      {themeExtensionId
+                        ? 'Click below to open the Theme Editor with the Quiz Widget block pre-added'
+                        : 'Click below to open the Theme Editor, then add the "Quiz Widget" app block to any page'}
                     </Text>
                     <Button
                       onClick={() => {
-                        window.open('https://admin.shopify.com/themes/current/editor', '_top');
+                        const editorUrl = themeExtensionId
+                          ? `https://${shop}/admin/themes/current/editor?template=index&addAppBlockId=${themeExtensionId}/quiz&target=newAppsSection`
+                          : `https://${shop}/admin/themes/current/editor`;
+                        window.open(editorUrl, '_top');
                       }}
                       variant="primary"
                     >

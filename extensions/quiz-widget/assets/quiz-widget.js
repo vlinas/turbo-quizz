@@ -211,6 +211,11 @@
           }
         }
         this.showResetButton();
+
+        // Let returning visitors retake the quiz unless the merchant
+        // disabled retakes for this quiz
+        this.restartBtn.addEventListener('click', () => this.restart());
+        this.updateRestartButton();
         return;
       }
 
@@ -221,6 +226,16 @@
       this.restartBtn.addEventListener('click', () => this.restart());
 
       await this.loadQuiz();
+    }
+
+    // Show the "Take Quiz Again" button on result screens when the merchant
+    // allows retakes (default on)
+    updateRestartButton() {
+      if (!this.restartBtn) return;
+      const allowRetake = !this.quiz || this.quiz.allow_retake !== false;
+      this.restartBtn.style.display = allowRetake ? 'inline-block' : 'none';
+      const actions = this.container.querySelector('.quizza-result-actions');
+      if (actions) actions.style.display = allowRetake ? 'block' : 'none';
     }
 
     async loadQuiz() {
@@ -510,7 +525,7 @@
         this.resultEl.style.display = 'block';
         this.backBtn.style.display = 'none';
         this.nextBtn.style.display = 'none';
-        if (this.restartBtn) this.restartBtn.style.display = 'none';
+        this.updateRestartButton();
         this.showResetButton();
         return;
       }
@@ -542,7 +557,7 @@
         this.resultEl.style.display = 'block';
         this.backBtn.style.display = 'none';
         this.nextBtn.style.display = 'none';
-        if (this.restartBtn) this.restartBtn.style.display = 'none';
+        this.updateRestartButton();
         this.showResetButton();
 
         // Run pool match + result copy in parallel
@@ -570,7 +585,7 @@
       this.resultEl.style.display = 'block';
       this.backBtn.style.display = 'none';
       this.nextBtn.style.display = 'none';
-      if (this.restartBtn) this.restartBtn.style.display = 'none';
+      this.updateRestartButton();
       this.showResetButton();
       this.addAiEnhancements(finalAnswer.action_type, actionData);
     }
@@ -1032,12 +1047,21 @@
       this.currentQuestionIndex = 0;
       this.answers = [];
       this.selectedAnswerId = null;
+      // Clear the stored completion so the retake isn't immediately
+      // replaced by the cached result on the next page view
+      localStorage.removeItem(`quizza_completed_${this.quizId}`);
       // Clear session to create a new one on restart
       this.sessionId = null;
       this.deleteCookie('quizza_session');
+
+      if (!this.quiz) {
+        // Restored-result view never loaded the full quiz — load it now
+        this.loadQuiz();
+        return;
+      }
+
       this.renderQuiz();
       this.startSession();
-      this.nextBtn.style.display = 'inline-block';
     }
 
     showLoading() {

@@ -133,6 +133,7 @@ async function handleImpression(data) {
       where: {
         quiz_id: parsedQuizId,
         shop: shop.toLowerCase(),
+        is_active: true,
         deleted_at: null,
       },
     });
@@ -195,11 +196,12 @@ async function handleStart(data) {
     });
   }
 
-  // Verify quiz exists for this shop
+  // Verify quiz exists for this shop and is published
   const quiz = await prisma.quiz.findFirst({
     where: {
       quiz_id: parsedQuizId,
       shop: shop.toLowerCase(),
+      is_active: true,
       deleted_at: null,
     },
   });

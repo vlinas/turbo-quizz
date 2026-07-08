@@ -215,6 +215,7 @@ export async function loader({ params, request }) {
       where: {
         quiz_id: parsedQuizId,
         shop: shop.toLowerCase(),
+        is_active: true,
         deleted_at: null,
       },
       include: {
@@ -377,6 +378,7 @@ export async function loader({ params, request }) {
       title: quiz.title,
       description: quiz.description,
       theme_settings: quiz.theme_settings,
+      allow_retake: quiz.allow_retake,
       custom_css: shopSettings?.customCss || null,
       pool_type: quiz.pool_type || null,
       product_pool: quiz.product_pool || null,
