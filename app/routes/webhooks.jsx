@@ -324,12 +324,18 @@ export const action = async ({ request }) => {
         const subscriptionStatus = payload.app_subscription?.status;
         let newPlan = "free";
 
-        // Handle both lowercase handles (from App Store) and capitalized names
-        const nameLower = subscriptionName?.toLowerCase();
-        if (nameLower === "starter") {
-          newPlan = "starter";
-        } else if (nameLower === "growth") {
-          newPlan = "growth";
+        // Only an ACTIVE subscription grants a paid plan. CANCELLED, EXPIRED,
+        // DECLINED and FROZEN subscriptions all revert the shop to free —
+        // the payload still carries the plan name, so matching on name alone
+        // would leave cancelled shops on a paid plan forever.
+        if (subscriptionStatus === "ACTIVE") {
+          // Handle both lowercase handles (from App Store) and capitalized names
+          const nameLower = subscriptionName?.toLowerCase();
+          if (nameLower === "starter" || nameLower?.includes("starter")) {
+            newPlan = "starter";
+          } else if (nameLower === "growth" || nameLower?.includes("growth")) {
+            newPlan = "growth";
+          }
         }
 
         await db.shopPlan.upsert({

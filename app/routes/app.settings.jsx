@@ -81,23 +81,26 @@ export const loader = async ({ request }) => {
 
   // Sync plan from Shopify subscription if there's a mismatch
   // This handles cases where the webhook wasn't received
+  const skipBillingSync = process.env.SKIP_BILLING === 'true';
+  let expectedPlan = "free";
   if (activeSubscription) {
     const subscriptionNameLower = activeSubscription.name?.toLowerCase();
-    let expectedPlan = "free";
-    if (subscriptionNameLower === "starter") {
+    if (subscriptionNameLower?.includes("starter")) {
       expectedPlan = "starter";
-    } else if (subscriptionNameLower === "growth") {
+    } else if (subscriptionNameLower?.includes("growth")) {
       expectedPlan = "growth";
     }
+  }
 
-    // Update database if it doesn't match Shopify
-    if (expectedPlan !== "free" && shopPlan.plan !== expectedPlan) {
-      console.log(`[Settings] Syncing plan from Shopify: ${shopPlan.plan} -> ${expectedPlan} for ${session.shop}`);
-      shopPlan = await prisma.shopPlan.update({
-        where: { shop: session.shop },
-        data: { plan: expectedPlan },
-      });
-    }
+  // Update database if it doesn't match Shopify. This syncs both directions:
+  // an active subscription upgrades the stored plan, and a missing/cancelled
+  // subscription reverts the shop to free even if the cancel webhook was lost.
+  if (!skipBillingSync && shopPlan.plan !== expectedPlan) {
+    console.log(`[Settings] Syncing plan from Shopify: ${shopPlan.plan} -> ${expectedPlan} for ${session.shop}`);
+    shopPlan = await prisma.shopPlan.update({
+      where: { shop: session.shop },
+      data: { plan: expectedPlan },
+    });
   }
 
   // Get shop settings including custom CSS
@@ -172,17 +175,55 @@ export const action = async ({ request }) => {
 
     } else if (_action === "downgradePlan") {
       const targetPlan = formData.get("targetPlan");
+      const skipBilling = process.env.SKIP_BILLING === 'true';
+      const isTest = process.env.BILLING_TEST_MODE !== 'false';
 
-      // For downgrade, we need to cancel the current subscription
-      // The webhook will handle updating the plan when subscription is cancelled
-      // For now, just update the database - merchant manages subscription in Shopify Admin
-      await prisma.shopPlan.upsert({
-        where: { shop: session.shop },
-        update: { plan: targetPlan },
-        create: { shop: session.shop, plan: targetPlan },
+      if (targetPlan === "free") {
+        // Downgrading to free: cancel every active subscription so the
+        // merchant stops being charged. The APP_SUBSCRIPTIONS_UPDATE webhook
+        // will also fire, but we update the DB here so the UI is immediate.
+        if (!skipBilling) {
+          const billingCheck = await billing.check({
+            plans: [PLAN_STARTER, PLAN_GROWTH],
+            isTest,
+          });
+
+          for (const subscription of billingCheck.appSubscriptions || []) {
+            await billing.cancel({
+              subscriptionId: subscription.id,
+              isTest,
+              prorate: true,
+            });
+          }
+        }
+
+        await prisma.shopPlan.upsert({
+          where: { shop: session.shop },
+          update: { plan: "free" },
+          create: { shop: session.shop, plan: "free" },
+        });
+
+        return json({ planUpdated: true, newPlan: "free" });
+      }
+
+      // Paid-to-paid downgrade (e.g. growth -> starter): request the new
+      // subscription. Shopify replaces the existing subscription when the
+      // merchant approves the new one, so no manual cancel is needed.
+      if (skipBilling) {
+        await prisma.shopPlan.upsert({
+          where: { shop: session.shop },
+          update: { plan: targetPlan },
+          create: { shop: session.shop, plan: targetPlan },
+        });
+        return json({ planUpdated: true, newPlan: targetPlan });
+      }
+
+      const planName = targetPlan === "starter" ? PLAN_STARTER : PLAN_GROWTH;
+      await billing.request({
+        plan: planName,
+        isTest,
+        returnUrl: `https://${session.shop}/admin/apps/${process.env.SHOPIFY_API_KEY}/app/settings?downgraded=true`,
       });
-
-      return json({ planUpdated: true, newPlan: targetPlan });
     }
   } catch (error) {
     if (error instanceof Response) {
