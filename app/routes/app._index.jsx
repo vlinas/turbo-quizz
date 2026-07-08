@@ -37,9 +37,14 @@ import {
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { PLANS, canCreateQuiz, getQuizLimitDisplay } from "../utils/plan-limits";
+import { maybeSyncOrders } from "../utils/order-sync.server";
 
 export const loader = async ({ request }) => {
   const { session, admin } = await authenticate.admin(request);
+
+  // Attribute recent orders to quiz sessions (throttled to once per hour).
+  // Awaited so freshly attributed revenue shows up on this page load.
+  await maybeSyncOrders(admin, session.shop);
 
   // Get or create shop plan (defaults to "free")
   let shopPlan = await prisma.shopPlan.findUnique({

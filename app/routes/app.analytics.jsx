@@ -28,6 +28,7 @@ import {
 } from "recharts";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
+import { maybeSyncOrders } from "../utils/order-sync.server";
 
 // Currency symbol mapping
 const currencySymbols = {
@@ -44,6 +45,10 @@ const getCurrencySymbol = (currencyCode) => {
 export const loader = async ({ request }) => {
   const { session, admin } = await authenticate.admin(request);
   const url = new URL(request.url);
+
+  // Attribute recent orders to quiz sessions (throttled to once per hour)
+  // so the revenue numbers below are current.
+  await maybeSyncOrders(admin, session.shop);
 
   // Parse query params
   const daysParam = url.searchParams.get("days") || "90";

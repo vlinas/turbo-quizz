@@ -80,9 +80,15 @@ export const action = async ({ request }) => {
         }
 
         // Method 3: Try email-based attribution (for cross-device purchases)
-        // Look for recent completed sessions by looking at order attributions with same email
+        // Look for recent completed sessions by looking at order attributions
+        // with the same email. Bounded to sessions completed in the last 30
+        // days — without the window every future repeat order from this
+        // customer would be attributed to the quiz forever, inflating revenue.
         if (!quizSession && customerEmail) {
-          // Find any previous orders from this email that have quiz attribution
+          const attributionWindowStart = new Date(
+            Date.now() - 30 * 24 * 60 * 60 * 1000
+          );
+
           const previousAttribution = await db.quizOrderAttribution.findFirst({
             where: {
               shop,
@@ -92,17 +98,18 @@ export const action = async ({ request }) => {
               order_created_at: 'desc',
             },
             include: {
-              session: {
-                where: {
-                  is_completed: true,
-                },
-              },
+              session: true,
             },
           });
 
-          if (previousAttribution && previousAttribution.session) {
-            // Use the same session from their previous purchase
-            quizSession = previousAttribution.session;
+          const previousSession = previousAttribution?.session;
+          if (
+            previousSession &&
+            previousSession.is_completed &&
+            previousSession.completed_at &&
+            previousSession.completed_at >= attributionWindowStart
+          ) {
+            quizSession = previousSession;
             attributionMethod = 'email_match';
           }
         }
@@ -282,6 +289,8 @@ export const action = async ({ request }) => {
       // Delete or anonymize customer data
       try {
         const customerId = payload.customer?.id ? String(payload.customer.id) : null;
+        const customerEmail = payload.customer?.email || null;
+
         if (customerId) {
           // Delete quiz sessions for this customer
           await db.quizSession.deleteMany({
@@ -290,8 +299,27 @@ export const action = async ({ request }) => {
               customer_id: customerId,
             },
           });
-          console.log(`[GDPR] Deleted customer data for customer ${customerId} in shop ${shop}`);
         }
+
+        // Anonymize order attributions — keep the revenue rows for the
+        // merchant's aggregate analytics but strip the personal identifiers
+        if (customerId || customerEmail) {
+          await db.quizOrderAttribution.updateMany({
+            where: {
+              shop,
+              OR: [
+                ...(customerId ? [{ customer_id: customerId }] : []),
+                ...(customerEmail ? [{ customer_email: customerEmail }] : []),
+              ],
+            },
+            data: {
+              customer_id: null,
+              customer_email: null,
+            },
+          });
+        }
+
+        console.log(`[GDPR] Redacted customer data for customer ${customerId} in shop ${shop}`);
       } catch (error) {
         console.error("[GDPR] Error deleting customer data:", error);
       }
