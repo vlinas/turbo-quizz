@@ -80,6 +80,8 @@ export async function action({ request }) {
         return handleAnswer(data);
       case "complete":
         return handleComplete(data);
+      case "email":
+        return handleEmail(data);
       default:
         return json({
           success: false,
@@ -444,6 +446,52 @@ async function handleComplete(data) {
   return json({
     success: true,
     message: "Quiz session completed"
+  }, {
+    headers: corsHeaders
+  });
+}
+
+/**
+ * Store a captured email on a quiz session (email capture step)
+ */
+async function handleEmail(data) {
+  const { session_id, email } = data;
+
+  const trimmedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmedEmail) && trimmedEmail.length <= 254;
+
+  if (!session_id || !emailValid) {
+    return json({
+      success: false,
+      error: "session_id and a valid email are required"
+    }, {
+      status: 400,
+      headers: corsHeaders
+    });
+  }
+
+  const session = await prisma.quizSession.findUnique({
+    where: { session_id },
+  });
+
+  if (!session) {
+    return json({
+      success: false,
+      error: "Session not found"
+    }, {
+      status: 404,
+      headers: corsHeaders
+    });
+  }
+
+  await prisma.quizSession.update({
+    where: { session_id },
+    data: { customer_email: trimmedEmail },
+  });
+
+  return json({
+    success: true,
+    message: "Email saved"
   }, {
     headers: corsHeaders
   });

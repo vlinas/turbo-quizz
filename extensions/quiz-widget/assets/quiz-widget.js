@@ -53,6 +53,7 @@
       this.currentQuestionIndex = 0;
       this.answers = [];
       this.selectedAnswerId = null;
+      this.emailGateDone = false;
 
       // DOM elements
       this.loadingEl = container.querySelector('.quizza-loading');
@@ -444,6 +445,80 @@
       }
     }
 
+    // Optional email capture step shown before results when the merchant
+    // enables it. Skippable so results are never held hostage.
+    showEmailGate() {
+      this.questionEl.style.display = 'none';
+      this.resultEl.style.display = 'block';
+      this.resultContentEl.innerHTML = '';
+
+      const wrap = document.createElement('div');
+      wrap.className = 'quizza-email-gate';
+
+      const heading = document.createElement('h3');
+      heading.className = 'quizza-email-gate-heading';
+      heading.textContent = 'Your results are ready!';
+
+      const sub = document.createElement('p');
+      sub.className = 'quizza-email-gate-text';
+      sub.textContent = 'Enter your email to see your personalized recommendations.';
+
+      const form = document.createElement('form');
+      form.className = 'quizza-email-gate-form';
+
+      const input = document.createElement('input');
+      input.type = 'email';
+      input.required = true;
+      input.placeholder = 'you@example.com';
+      input.autocomplete = 'email';
+      input.className = 'quizza-email-input';
+
+      const submitBtn = document.createElement('button');
+      submitBtn.type = 'submit';
+      submitBtn.className = 'quizza-email-submit';
+      submitBtn.textContent = 'See my results';
+
+      form.appendChild(input);
+      form.appendChild(submitBtn);
+
+      const skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'quizza-email-skip';
+      skipBtn.textContent = 'Skip and show results';
+
+      const finish = () => {
+        this.emailGateDone = true;
+        this.showResult();
+      };
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = input.value.trim();
+        if (!email) return;
+        submitBtn.disabled = true;
+        if (this.sessionId) {
+          try {
+            await fetchWithRetry(`${this.appUrl}/api/quiz-sessions`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'email', session_id: this.sessionId, email }),
+            });
+          } catch (err) {
+            console.error('[Quizza] Email capture failed:', err);
+          }
+        }
+        finish();
+      });
+
+      skipBtn.addEventListener('click', finish);
+
+      wrap.appendChild(heading);
+      wrap.appendChild(sub);
+      wrap.appendChild(form);
+      wrap.appendChild(skipBtn);
+      this.resultContentEl.appendChild(wrap);
+    }
+
     // Aggregate products from all selected answers for hard-assignment quizzes.
     // Products appearing in more answers rank higher; returns top 4 deduped by id.
     aggregateHardAssignmentProducts() {
@@ -468,6 +543,12 @@
     }
 
     async showResult() {
+      // Optional email capture step before revealing results
+      if (this.quiz.email_capture && !this.emailGateDone) {
+        this.showEmailGate();
+        return;
+      }
+
       const finalAnswer = this.answers[this.currentQuestionIndex];
       const actionData = finalAnswer.action_data;
 
@@ -1047,6 +1128,7 @@
       this.currentQuestionIndex = 0;
       this.answers = [];
       this.selectedAnswerId = null;
+      this.emailGateDone = false;
       // Clear the stored completion so the retake isn't immediately
       // replaced by the cached result on the next page view
       localStorage.removeItem(`quizza_completed_${this.quizId}`);

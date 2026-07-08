@@ -301,6 +301,17 @@ export const action = async ({ request }) => {
           });
         }
 
+        if (customerEmail) {
+          // Strip captured emails from any remaining sessions
+          await db.quizSession.updateMany({
+            where: {
+              shop,
+              customer_email: customerEmail,
+            },
+            data: { customer_email: null },
+          });
+        }
+
         // Anonymize order attributions — keep the revenue rows for the
         // merchant's aggregate analytics but strip the personal identifiers
         if (customerId || customerEmail) {

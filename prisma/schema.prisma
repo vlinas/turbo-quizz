@@ -38,6 +38,7 @@ model Quiz {
   description      String?
   is_active        Boolean       @default(true)
   allow_retake     Boolean       @default(true)
+  email_capture    Boolean       @default(false)
   display_on_pages String[]
   theme_settings   Json?
   pool_type        String?       // "products" | "collections" | null
@@ -95,6 +96,7 @@ model QuizSession {
   completed_at         DateTime?
   is_completed         Boolean                 @default(false)
   customer_id          String?
+  customer_email       String?
   page_url             String?
   user_agent           String?
   quiz                 Quiz                    @relation(fields: [shop, quiz_id], references: [shop, quiz_id], onDelete: Cascade)

@@ -358,6 +358,19 @@ export const action = async ({ request, params }) => {
     }
   }
 
+  if (actionType === "toggle_email_capture") {
+    try {
+      const updated = await prisma.quiz.update({
+        where: { id: quiz.id },
+        data: { email_capture: !quiz.email_capture },
+      });
+      return json({ success: true, action: "toggled_email_capture", email_capture: updated.email_capture });
+    } catch (error) {
+      console.error("Error toggling email capture:", error);
+      return json({ success: false, error: "Failed to update email capture setting" }, { status: 500 });
+    }
+  }
+
   if (actionType === "update_pool") {
     const poolType = formData.get("pool_type") || null;
     const poolJson = formData.get("pool_json") || "[]";
@@ -1271,6 +1284,14 @@ export default function QuizBuilder() {
             onAction: () => {
               const formData = new FormData();
               formData.append("_action", "toggle_retake");
+              submit(formData, { method: "post" });
+            },
+          },
+          {
+            content: quiz.email_capture ? "Disable email capture" : "Enable email capture",
+            onAction: () => {
+              const formData = new FormData();
+              formData.append("_action", "toggle_email_capture");
               submit(formData, { method: "post" });
             },
           },

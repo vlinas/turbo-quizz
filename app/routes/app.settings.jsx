@@ -26,7 +26,13 @@ import {
   ChatIcon,
   CheckIcon,
 } from "@shopify/polaris-icons";
-import { authenticate, PLAN_STARTER, PLAN_GROWTH } from "../shopify.server";
+import {
+  authenticate,
+  PLAN_STARTER,
+  PLAN_GROWTH,
+  PLAN_STARTER_ANNUAL,
+  PLAN_GROWTH_ANNUAL,
+} from "../shopify.server";
 import prisma from "../db.server";
 import { PLANS, getQuizLimit, getQuizLimitDisplay } from "../utils/plan-limits";
 
@@ -150,6 +156,7 @@ export const action = async ({ request }) => {
 
     } else if (_action === "upgradePlan") {
       const targetPlan = formData.get("targetPlan");
+      const billingInterval = formData.get("billingInterval") === "annual" ? "annual" : "monthly";
 
       // Skip billing for staging/dev
       const skipBilling = process.env.SKIP_BILLING === 'true';
@@ -164,7 +171,9 @@ export const action = async ({ request }) => {
       }
 
       const isTest = process.env.BILLING_TEST_MODE !== 'false';
-      const planName = targetPlan === "starter" ? PLAN_STARTER : PLAN_GROWTH;
+      const planName = targetPlan === "starter"
+        ? (billingInterval === "annual" ? PLAN_STARTER_ANNUAL : PLAN_STARTER)
+        : (billingInterval === "annual" ? PLAN_GROWTH_ANNUAL : PLAN_GROWTH);
 
       // Request billing - this will redirect to Shopify payment page
       await billing.request({
@@ -184,7 +193,7 @@ export const action = async ({ request }) => {
         // will also fire, but we update the DB here so the UI is immediate.
         if (!skipBilling) {
           const billingCheck = await billing.check({
-            plans: [PLAN_STARTER, PLAN_GROWTH],
+            plans: [PLAN_STARTER, PLAN_GROWTH, PLAN_STARTER_ANNUAL, PLAN_GROWTH_ANNUAL],
             isTest,
           });
 
@@ -218,7 +227,10 @@ export const action = async ({ request }) => {
         return json({ planUpdated: true, newPlan: targetPlan });
       }
 
-      const planName = targetPlan === "starter" ? PLAN_STARTER : PLAN_GROWTH;
+      const downgradeInterval = formData.get("billingInterval") === "annual" ? "annual" : "monthly";
+      const planName = targetPlan === "starter"
+        ? (downgradeInterval === "annual" ? PLAN_STARTER_ANNUAL : PLAN_STARTER)
+        : (downgradeInterval === "annual" ? PLAN_GROWTH_ANNUAL : PLAN_GROWTH);
       await billing.request({
         plan: planName,
         isTest,
@@ -252,6 +264,7 @@ export default function BillingPage() {
   const submit = useSubmit();
 
   const [showCssSavedToast, setShowCssSavedToast] = useState(false);
+  const [billingInterval, setBillingInterval] = useState("monthly");
   const [showPlanUpdatedToast, setShowPlanUpdatedToast] = useState(false);
   const [showErrorBanner, setShowErrorBanner] = useState(false);
   const [showImageModal, setShowImageModal] = useState(false);
@@ -287,7 +300,8 @@ export default function BillingPage() {
     submit(
       {
         _action: isUpgrade ? "upgradePlan" : "downgradePlan",
-        targetPlan
+        targetPlan,
+        billingInterval,
       },
       { method: "post" }
     );
@@ -443,9 +457,27 @@ export default function BillingPage() {
                   <Text as="h2" variant="headingLg">
                     Available Plans
                   </Text>
-                  <Text as="p" tone="subdued">
-                    Choose the plan that best fits your needs
-                  </Text>
+                  <InlineStack align="space-between" blockAlign="center">
+                    <Text as="p" tone="subdued">
+                      Choose the plan that best fits your needs
+                    </Text>
+                    <InlineStack gap="200" blockAlign="center">
+                      <Button
+                        pressed={billingInterval === "monthly"}
+                        onClick={() => setBillingInterval("monthly")}
+                        size="slim"
+                      >
+                        Monthly
+                      </Button>
+                      <Button
+                        pressed={billingInterval === "annual"}
+                        onClick={() => setBillingInterval("annual")}
+                        size="slim"
+                      >
+                        Annual (save up to 30%)
+                      </Button>
+                    </InlineStack>
+                  </InlineStack>
 
                   <Divider />
 
@@ -476,12 +508,21 @@ export default function BillingPage() {
                           {/* Price */}
                           <BlockStack gap="100">
                             <InlineStack gap="100" blockAlign="baseline">
-                              <Text as="span" variant="heading2xl">${plan.price}</Text>
+                              <Text as="span" variant="heading2xl">
+                                ${billingInterval === "annual" && plan.yearlyPrice > 0 ? plan.yearlyPrice : plan.price}
+                              </Text>
                               {plan.price > 0 && (
-                                <Text as="span" variant="bodySm" tone="subdued">/ month</Text>
+                                <Text as="span" variant="bodySm" tone="subdued">
+                                  {billingInterval === "annual" ? "/ year" : "/ month"}
+                                </Text>
                               )}
                             </InlineStack>
-                            {plan.yearlyPrice > 0 && plan.yearlySavings && (
+                            {billingInterval === "annual" && plan.yearlyPrice > 0 && plan.yearlySavings && (
+                              <Text as="p" variant="bodySm" tone="success">
+                                ${(plan.yearlyPrice / 12).toFixed(2)}/month — save {plan.yearlySavings}%
+                              </Text>
+                            )}
+                            {billingInterval === "monthly" && plan.yearlyPrice > 0 && plan.yearlySavings && (
                               <Text as="p" variant="bodySm" tone="success">
                                 or ${plan.yearlyPrice}/year and save {plan.yearlySavings}%
                               </Text>

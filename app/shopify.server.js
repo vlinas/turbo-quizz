@@ -15,6 +15,8 @@ import { notifyAppInstalled } from "./utils/discord.server";
 // Plan names for billing - must match App Store listing handles
 export const PLAN_STARTER = "starter";
 export const PLAN_GROWTH = "growth";
+export const PLAN_STARTER_ANNUAL = "starter-annual";
+export const PLAN_GROWTH_ANNUAL = "growth-annual";
 
 const shopify = shopifyApp({
   apiKey: process.env.SHOPIFY_API_KEY,
@@ -37,6 +39,17 @@ const shopify = shopifyApp({
       amount: 49.99,
       currencyCode: "USD",
       interval: BillingInterval.Every30Days,
+    },
+    // Annual plans match the yearly prices advertised in plan-limits.js
+    [PLAN_STARTER_ANNUAL]: {
+      amount: 129,
+      currencyCode: "USD",
+      interval: BillingInterval.Annual,
+    },
+    [PLAN_GROWTH_ANNUAL]: {
+      amount: 420,
+      currencyCode: "USD",
+      interval: BillingInterval.Annual,
     },
   },
   webhooks: {

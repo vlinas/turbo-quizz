@@ -379,6 +379,7 @@ export async function loader({ params, request }) {
       description: quiz.description,
       theme_settings: quiz.theme_settings,
       allow_retake: quiz.allow_retake,
+      email_capture: quiz.email_capture,
       custom_css: shopSettings?.customCss || null,
       pool_type: quiz.pool_type || null,
       product_pool: quiz.product_pool || null,
