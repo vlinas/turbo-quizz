@@ -15,8 +15,10 @@ import {
   Box,
   Divider,
 } from "@shopify/polaris";
+import crypto from "crypto";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
+import { canCreateQuiz, getQuizLimit } from "../utils/plan-limits";
 
 export const action = async ({ request }) => {
   const { session } = await authenticate.admin(request);
@@ -29,14 +31,40 @@ export const action = async ({ request }) => {
     return json({ success: false, error: "Title is required" }, { status: 400 });
   }
 
+  // Enforce the plan's quiz limit server-side — the dashboard hides the
+  // create button, but this action must not trust the UI
+  const shopPlan = await prisma.shopPlan.findUnique({
+    where: { shop: session.shop },
+  });
+  const plan = shopPlan?.plan || "free";
+  const quizCount = await prisma.quiz.count({
+    where: { shop: session.shop, deleted_at: null },
+  });
+
+  if (!canCreateQuiz(plan, quizCount)) {
+    return json(
+      {
+        success: false,
+        error: `Your ${plan} plan allows up to ${getQuizLimit(plan)} quiz${getQuizLimit(plan) === 1 ? "" : "zes"}. Upgrade to create more.`,
+      },
+      { status: 403 }
+    );
+  }
+
   try {
+    // Crypto-random ID in a large space. The old 4-digit space (1000-9999)
+    // capped the whole app at ~9k quizzes and made IDs enumerable.
     let quizId;
     let isUnique = false;
 
-    while (!isUnique) {
-      quizId = Math.floor(1000 + Math.random() * 9000);
+    for (let attempt = 0; attempt < 10 && !isUnique; attempt++) {
+      quizId = 100000 + crypto.randomInt(2 ** 31 - 100001);
       const existing = await prisma.quiz.findFirst({ where: { quiz_id: quizId } });
       isUnique = !existing;
+    }
+
+    if (!isUnique) {
+      throw new Error("Could not allocate a unique quiz ID");
     }
 
     const quiz = await prisma.quiz.create({
