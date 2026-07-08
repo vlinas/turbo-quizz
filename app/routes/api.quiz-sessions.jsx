@@ -451,8 +451,10 @@ async function handleComplete(data) {
  * Update daily analytics summary
  */
 async function updateDailyAnalytics(quizId, shop, type) {
+  // UTC midnight — matches how order attribution dates are bucketed so
+  // daily aggregations line up regardless of server timezone
   const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  today.setUTCHours(0, 0, 0, 0);
 
   // Use atomic upsert with increment to prevent race conditions
   // Impression = customer sees quiz (one event only)

@@ -98,46 +98,49 @@ export const loader = async ({ request }) => {
     },
   });
 
-  // Calculate stats for each quiz
-  const quizzesWithStats = await Promise.all(
-    quizzes.map(async (quiz) => {
-      const sessions = await prisma.quizSession.findMany({
-        where: { quiz_id: quiz.quiz_id },
-        select: { is_completed: true },
-      });
+  // Calculate stats for all quizzes with three grouped queries instead of
+  // two queries per quiz (and scoped to this shop)
+  const [sessionCounts, completedCounts, revenueSums] = await Promise.all([
+    prisma.quizSession.groupBy({
+      by: ["quiz_id"],
+      where: { shop: session.shop },
+      _count: { _all: true },
+    }),
+    prisma.quizSession.groupBy({
+      by: ["quiz_id"],
+      where: { shop: session.shop, is_completed: true },
+      _count: { _all: true },
+    }),
+    prisma.quizOrderAttribution.groupBy({
+      by: ["quiz_id"],
+      where: { shop: session.shop },
+      _sum: { total_price: true },
+    }),
+  ]);
 
-      // Get attributed revenue for this quiz
-      const orderAttributions = await prisma.quizOrderAttribution.findMany({
-        where: {
-          quiz_id: quiz.quiz_id,
-          shop: session.shop,
-        },
-        select: {
-          total_price: true,
-        },
-      });
-
-      const attributedRevenue = orderAttributions.reduce(
-        (sum, order) => sum + parseFloat(order.total_price), 0
-      );
-
-      const totalSessions = sessions.length;
-      const completedSessions = sessions.filter((s) => s.is_completed).length;
-      const completionRate = totalSessions > 0
-        ? Math.round((completedSessions / totalSessions) * 100)
-        : 0;
-
-      return {
-        ...quiz,
-        stats: {
-          totalSessions,
-          completedSessions,
-          completionRate,
-          attributedRevenue,
-        },
-      };
-    })
+  const sessionCountMap = new Map(sessionCounts.map((s) => [s.quiz_id, s._count._all]));
+  const completedCountMap = new Map(completedCounts.map((s) => [s.quiz_id, s._count._all]));
+  const revenueMap = new Map(
+    revenueSums.map((r) => [r.quiz_id, parseFloat(r._sum.total_price || 0)])
   );
+
+  const quizzesWithStats = quizzes.map((quiz) => {
+    const totalSessions = sessionCountMap.get(quiz.quiz_id) || 0;
+    const completedSessions = completedCountMap.get(quiz.quiz_id) || 0;
+    const completionRate = totalSessions > 0
+      ? Math.round((completedSessions / totalSessions) * 100)
+      : 0;
+
+    return {
+      ...quiz,
+      stats: {
+        totalSessions,
+        completedSessions,
+        completionRate,
+        attributedRevenue: revenueMap.get(quiz.quiz_id) || 0,
+      },
+    };
+  });
 
   const currentPlan = shopPlan.plan;
   const quizCount = quizzesWithStats.length;

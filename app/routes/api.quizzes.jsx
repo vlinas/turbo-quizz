@@ -4,7 +4,6 @@ import prisma from "../db.server";
 
 /**
  * GET /api/quizzes - List all quizzes for the shop
- * POST /api/quizzes - Create a new quiz
  */
 
 export async function loader({ request }) {
@@ -36,30 +35,39 @@ export async function loader({ request }) {
       },
     });
 
-    // Calculate completion stats for each quiz
-    const quizzesWithStats = await Promise.all(
-      quizzes.map(async (quiz) => {
-        const sessions = await prisma.quizSession.findMany({
-          where: { quiz_id: quiz.quiz_id },
-          select: { is_completed: true },
-        });
+    // Calculate completion stats for all quizzes in two grouped queries
+    const [sessionCounts, completedCounts] = await Promise.all([
+      prisma.quizSession.groupBy({
+        by: ["quiz_id"],
+        where: { shop: session.shop },
+        _count: { _all: true },
+      }),
+      prisma.quizSession.groupBy({
+        by: ["quiz_id"],
+        where: { shop: session.shop, is_completed: true },
+        _count: { _all: true },
+      }),
+    ]);
 
-        const totalSessions = sessions.length;
-        const completedSessions = sessions.filter((s) => s.is_completed).length;
-        const completionRate = totalSessions > 0
-          ? Math.round((completedSessions / totalSessions) * 100)
-          : 0;
+    const sessionCountMap = new Map(sessionCounts.map((s) => [s.quiz_id, s._count._all]));
+    const completedCountMap = new Map(completedCounts.map((s) => [s.quiz_id, s._count._all]));
 
-        return {
-          ...quiz,
-          stats: {
-            totalSessions,
-            completedSessions,
-            completionRate,
-          },
-        };
-      })
-    );
+    const quizzesWithStats = quizzes.map((quiz) => {
+      const totalSessions = sessionCountMap.get(quiz.quiz_id) || 0;
+      const completedSessions = completedCountMap.get(quiz.quiz_id) || 0;
+      const completionRate = totalSessions > 0
+        ? Math.round((completedSessions / totalSessions) * 100)
+        : 0;
+
+      return {
+        ...quiz,
+        stats: {
+          totalSessions,
+          completedSessions,
+          completionRate,
+        },
+      };
+    });
 
     return json({
       success: true,
@@ -74,58 +82,6 @@ export async function loader({ request }) {
   }
 }
 
-export async function action({ request }) {
-  const { session } = await authenticate.admin(request);
-
-  if (request.method !== "POST") {
-    return json({
-      success: false,
-      error: "Method not allowed"
-    }, { status: 405 });
-  }
-
-  try {
-    const data = await request.json();
-    const { title, description, status, display_on_pages, theme_settings } = data;
-
-    // Validate required fields
-    if (!title) {
-      return json({
-        success: false,
-        error: "Title is required"
-      }, { status: 400 });
-    }
-
-    // Create quiz
-    const quiz = await prisma.quiz.create({
-      data: {
-        shop: session.shop,
-        quiz_id: `quiz-${Date.now()}`, // Simple ID generation
-        title,
-        description: description || null,
-        status: status || "draft",
-        display_on_pages: display_on_pages || [],
-        theme_settings: theme_settings || null,
-      },
-      include: {
-        questions: {
-          include: {
-            answers: true,
-          },
-        },
-      },
-    });
-
-    return json({
-      success: true,
-      quiz,
-      message: "Quiz created successfully"
-    }, { status: 201 });
-  } catch (error) {
-    console.error("Error creating quiz:", error);
-    return json({
-      success: false,
-      error: "Failed to create quiz"
-    }, { status: 500 });
-  }
-}
+// Quiz creation lives in the /app/quiz/new action. The POST handler that
+// used to live here predated the schema (string quiz_id, removed status
+// column) and would have thrown on every call.

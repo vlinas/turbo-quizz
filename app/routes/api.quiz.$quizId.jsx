@@ -262,16 +262,38 @@ export async function loader({ params, request }) {
       where: { shop: quiz.shop },
     });
 
-    // Get admin API for enrichment (unauthenticated context for storefront)
+    // Only set up an Admin API context when some answer actually needs
+    // enrichment — with write-back below this becomes a one-time backfill
+    // per answer rather than a per-pageview cost
+    const anyNeedsEnrichment = quiz.questions.some((question) =>
+      question.answers.some((answer) => {
+        const products = answer.action_data?.products;
+        const collections = answer.action_data?.collections;
+        return (
+          (Array.isArray(products) && products.some(p =>
+            !p.handle ||
+            (!p.images?.edges?.[0]?.node?.originalSrc && !p.images?.edges?.[0]?.node?.url && !p.images?.[0]?.originalSrc && !p.images?.[0]?.url && !p.image?.originalSrc && !p.image?.url)
+          )) ||
+          (Array.isArray(collections) && collections.some(c =>
+            !c.handle || (!c.image?.originalSrc && !c.image?.url)
+          ))
+        );
+      })
+    );
+
     let admin = null;
-    try {
-      const { admin: shopifyAdmin } = await unauthenticated.admin(quiz.shop);
-      admin = shopifyAdmin;
-    } catch (e) {
-      console.error("Could not get admin API for enrichment:", e);
+    if (anyNeedsEnrichment) {
+      try {
+        const { admin: shopifyAdmin } = await unauthenticated.admin(quiz.shop);
+        admin = shopifyAdmin;
+      } catch (e) {
+        console.error("Could not get admin API for enrichment:", e);
+      }
     }
 
-    // Enrich answers with product/collection handles and images
+    // Enrich answers with product/collection handles and images.
+    // Enriched data is written back to the database so the Admin API is
+    // only hit once per answer, not on every storefront pageview.
     const enrichedQuestions = await Promise.all(
       quiz.questions.map(async (question) => {
         const enrichedAnswers = await Promise.all(
@@ -285,12 +307,24 @@ export async function loader({ params, request }) {
                 quiz.shop,
                 admin
               );
+
+              const enrichedActionData = {
+                ...actionData,
+                products: enrichedProducts,
+              };
+
+              if (JSON.stringify(enrichedProducts) !== JSON.stringify(actionData.products)) {
+                prisma.answer
+                  .update({
+                    where: { answer_id: answer.answer_id },
+                    data: { action_data: enrichedActionData },
+                  })
+                  .catch((e) => console.error("Error persisting enriched products:", e));
+              }
+
               return {
                 ...answer,
-                action_data: {
-                  ...actionData,
-                  products: enrichedProducts,
-                },
+                action_data: enrichedActionData,
               };
             }
 
@@ -301,12 +335,24 @@ export async function loader({ params, request }) {
                 quiz.shop,
                 admin
               );
+
+              const enrichedActionData = {
+                ...actionData,
+                collections: enrichedCollections,
+              };
+
+              if (JSON.stringify(enrichedCollections) !== JSON.stringify(actionData.collections)) {
+                prisma.answer
+                  .update({
+                    where: { answer_id: answer.answer_id },
+                    data: { action_data: enrichedActionData },
+                  })
+                  .catch((e) => console.error("Error persisting enriched collections:", e));
+              }
+
               return {
                 ...answer,
-                action_data: {
-                  ...actionData,
-                  collections: enrichedCollections,
-                },
+                action_data: enrichedActionData,
               };
             }
 
@@ -348,6 +394,9 @@ export async function loader({ params, request }) {
           "Access-Control-Allow-Origin": "*",
           "Access-Control-Allow-Methods": "GET, OPTIONS",
           "Access-Control-Allow-Headers": "Content-Type",
+          // Quiz definitions change rarely; let browsers/CDNs absorb
+          // repeat storefront pageviews instead of the dyno + database
+          "Cache-Control": "public, max-age=60, stale-while-revalidate=300",
         }
       }
     );
