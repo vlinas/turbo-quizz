@@ -264,6 +264,9 @@ export const action = async ({ request }) => {
         }
       } catch (error) {
         console.error("[Quiz Attribution] Error:", error);
+        // Return 500 so Shopify retries the webhook — attribution is
+        // idempotent (existing attribution check), so retries are safe
+        return new Response(null, { status: 500 });
       }
 
       break;
@@ -309,6 +312,8 @@ export const action = async ({ request }) => {
         await db.shopSettings.deleteMany({ where: { shop } });
         // Delete shop plan
         await db.shopPlan.deleteMany({ where: { shop } });
+        // Delete AI usage tracking
+        await db.aiUsage.deleteMany({ where: { shop } });
         // Delete sessions
         await db.session.deleteMany({ where: { shop } });
         console.log(`[GDPR] Deleted all data for shop ${shop}`);

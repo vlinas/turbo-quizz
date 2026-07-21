@@ -72,6 +72,10 @@ export const action = async ({ request }) => {
     if (_action === "saveCustomCss") {
       const customCss = formData.get("customCss");
 
+      if (typeof customCss !== "string" || customCss.length > 50000) {
+        return json({ error: "Custom CSS is too large (max 50,000 characters)" }, { status: 400 });
+      }
+
       await prisma.shopSettings.upsert({
         where: { shop: session.shop },
         update: { customCss },

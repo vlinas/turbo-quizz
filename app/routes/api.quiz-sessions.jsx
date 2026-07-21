@@ -1,5 +1,6 @@
 import { json } from "@remix-run/node";
 import prisma from "../db.server";
+import { rateLimit, getClientIp } from "../utils/rate-limit.server";
 
 /**
  * Storefront API for quiz sessions
@@ -35,6 +36,16 @@ export async function loader({ request }) {
 
 export async function action({ request }) {
   const { method } = request;
+
+  // Per-IP rate limit — stops unauthenticated DB-write spam while leaving
+  // plenty of headroom for real shoppers
+  const ip = getClientIp(request);
+  if (!rateLimit(`quiz-sessions:${ip}`, { max: 300, windowMs: 60 * 60 * 1000 })) {
+    return json({ success: false, error: "Too many requests" }, {
+      status: 429,
+      headers: corsHeaders,
+    });
+  }
 
   try {
     const data = await request.json();

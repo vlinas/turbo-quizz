@@ -8,7 +8,6 @@ import {
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
 import { restResources } from "@shopify/shopify-api/rest/admin/2023-10";
 import prisma from "./db.server";
-import { identifyShopWithMantle } from "./utils/mantle.server";
 import { notifyAppInstalled } from "./utils/discord.server";
 
 const shopify = shopifyApp({
@@ -69,23 +68,7 @@ const shopify = shopifyApp({
         const shopResultData = await shopResult.json();
         const shopData = shopResultData.data?.shop;
 
-        // Identify shop with Mantle for analytics (production only)
         if (shopData) {
-          // Extract numeric shop ID from GID (gid://shopify/Shop/12345 -> 12345)
-          const shopId = shopData.id?.split('/').pop();
-
-          await identifyShopWithMantle({
-            shop: session.shop,
-            accessToken: session.accessToken,
-            shopId: shopId,
-            name: shopData.name,
-            email: shopData.email,
-            customFields: {
-              has_subscription: false,
-              subscription_name: 'free',
-            },
-          });
-
           // Send Discord notification for app install
           await notifyAppInstalled(session.shop, {
             email: shopData.email,
