@@ -38,7 +38,7 @@ export default function App() {
             Home
           </Link>
           <Link to="/app/analytics">Analytics</Link>
-          <Link to="/app/settings">Billing & Settings</Link>
+          <Link to="/app/settings">Settings</Link>
         </ui-nav-menu>
         <Outlet />
       </Frame>

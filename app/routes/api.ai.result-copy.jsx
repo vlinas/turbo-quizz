@@ -1,4 +1,6 @@
 import { getClaudeClient, CLAUDE_MODEL } from "../utils/claude.server";
+import { loadQuizWithValidAnswers, getAllowedItemTitles } from "../utils/quiz-validation.server";
+import { rateLimit, getClientIp } from "../utils/rate-limit.server";
 
 // CORS headers for widget access
 const corsHeaders = {
@@ -19,6 +21,11 @@ export async function action({ request }) {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
 
+  const ip = getClientIp(request);
+  if (!rateLimit(`result-copy:${ip}`, { max: 30, windowMs: 60 * 60 * 1000 })) {
+    return new Response("Too many requests", { status: 429, headers: corsHeaders });
+  }
+
   let body;
   try {
     body = await request.json();
@@ -26,24 +33,42 @@ export async function action({ request }) {
     return new Response("Invalid JSON", { status: 400, headers: corsHeaders });
   }
 
-  const { answers, products, quizTitle } = body;
+  const { answers, products, quizId, shop } = body;
 
-  if (!answers || !Array.isArray(answers) || answers.length === 0) {
-    return new Response("answers array is required", { status: 400, headers: corsHeaders });
+  // Quiz must exist for this shop; answers must match real quiz content.
+  const validated = await loadQuizWithValidAnswers(shop, quizId, answers);
+  if (!validated) {
+    return new Response("Quiz not found", { status: 404, headers: corsHeaders });
   }
+
+  const { quiz, validAnswers } = validated;
+
+  if (validAnswers.length === 0) {
+    return new Response("No valid answers", { status: 400, headers: corsHeaders });
+  }
+
+  // Only allow product titles that actually belong to this quiz
+  const allowedTitles = getAllowedItemTitles(quiz);
+  const validProducts = (Array.isArray(products) ? products : [])
+    .slice(0, 8)
+    .filter((p) => p && typeof p.title === "string" && allowedTitles.has(p.title))
+    .map((p) => ({
+      title: p.title,
+      price: /^[0-9.,]+$/.test(String(p.price || "")) ? String(p.price) : "",
+    }));
 
   const openai = getClaudeClient();
 
-  const answersText = answers
+  const answersText = validAnswers
     .map((a) => `- ${a.question}: ${a.answer}`)
     .join("\n");
 
   const productsText =
-    products && products.length > 0
-      ? `\n\nRecommended products:\n${products.map((p) => `- ${p.title}${p.price ? ` ($${p.price})` : ""}`).join("\n")}`
+    validProducts.length > 0
+      ? `\n\nRecommended products:\n${validProducts.map((p) => `- ${p.title}${p.price ? ` ($${p.price})` : ""}`).join("\n")}`
       : "";
 
-  const prompt = `You are a personalized shopping assistant. A customer just completed a product quiz${quizTitle ? ` called "${quizTitle}"` : ""}.
+  const prompt = `You are a personalized shopping assistant. A customer just completed a product quiz${quiz.title ? ` called "${quiz.title}"` : ""}.
 
 Their answers:
 ${answersText}${productsText}

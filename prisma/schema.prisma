@@ -199,3 +199,14 @@ model ShopPlan {
   plan       String   @default("free") // "free", "starter", "growth"
   updated_at DateTime @default(now()) @updatedAt
 }
+
+// Per-shop AI generation usage tracking.
+// generation_limit can be raised manually for shops that contact support.
+model AiUsage {
+  id               Int      @id @default(autoincrement())
+  shop             String   @unique
+  generations_used Int      @default(0)
+  generation_limit Int      @default(3)
+  created_at       DateTime @default(now())
+  updated_at       DateTime @default(now()) @updatedAt
+}

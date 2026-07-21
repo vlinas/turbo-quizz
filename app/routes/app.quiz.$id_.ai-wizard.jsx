@@ -21,6 +21,7 @@ import {
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
+import { getAiUsage } from "../utils/ai-usage.server";
 
 // ── ProductChips ─────────────────────────────────────────────────────────────
 function ProductChips({ products }) {
@@ -83,12 +84,28 @@ export async function loader({ params, request }) {
 
   if (!quiz) throw redirect("/app");
 
-  return json({ quizId: quiz.quiz_id, quizTitle: quiz.title });
+  const usage = await getAiUsage(session.shop);
+
+  return json({
+    quizId: quiz.quiz_id,
+    quizTitle: quiz.title,
+    aiUsage: {
+      used: usage.generations_used,
+      limit: usage.generation_limit,
+    },
+  });
+}
+
+// Opens the Tawk.to live chat widget
+function openSupportChat() {
+  if (typeof window !== "undefined" && window.Tawk_API?.maximize) {
+    window.Tawk_API.maximize();
+  }
 }
 
 // ── Component ────────────────────────────────────────────────────────────────
 export default function AiWizard() {
-  const { quizId, quizTitle } = useLoaderData();
+  const { quizId, quizTitle, aiUsage: initialAiUsage } = useLoaderData();
   const navigate = useNavigate();
   const applyFetcher = useFetcher();
   const enrichFetcher = useFetcher();
@@ -104,7 +121,10 @@ export default function AiWizard() {
   // Regenerate feedback (summary step)
   const [regenerateFeedback, setRegenerateFeedback] = useState("");
 
-  // Wizard steps: pool-select | preferences | generating | review | summary | applying | error
+  // AI generation usage (updated after each successful generation)
+  const [aiUsage, setAiUsage] = useState(initialAiUsage);
+
+  // Wizard steps: pool-select | preferences | generating | review | summary | applying | limit | error
   const [step, setStep] = useState("pool-select");
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [loadingMessage, setLoadingMessage] = useState("");
@@ -248,10 +268,6 @@ export default function AiWizard() {
   const runGeneration = async (extraInstructions = "") => {
     setStep("generating");
     setError(null);
-    setAllQuestions([]);
-    setKeptQuestions([]);
-    setCurrentIdx(0);
-    setCatalogAnalysis("");
 
     try {
       const response = await fetch("/api/ai/quiz-wizard", {
@@ -264,6 +280,27 @@ export default function AiWizard() {
           extraInstructions: extraInstructions.trim(),
         }),
       });
+
+      if (response.status === 429) {
+        const data = await response.json().catch(() => null);
+        if (data?.used != null) {
+          setAiUsage({ used: data.used, limit: data.limit });
+        }
+        setStep("limit");
+        return;
+      }
+
+      if (!response.ok) {
+        setError("Failed to start generation. Please try again.");
+        setStep("error");
+        return;
+      }
+
+      // Request accepted — clear previous generation state
+      setAllQuestions([]);
+      setKeptQuestions([]);
+      setCurrentIdx(0);
+      setCatalogAnalysis("");
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -287,6 +324,7 @@ export default function AiWizard() {
             } else if (msg.type === "result") {
               setLoadingProgress(100);
               setLoadingMessage("Done!");
+              if (msg.usage) setAiUsage(msg.usage);
               setAllQuestions(msg.quiz.questions || []);
               setTimeout(() => {
                 setStep("review");
@@ -573,9 +611,14 @@ export default function AiWizard() {
                 <Divider />
 
                 <InlineStack align="space-between" blockAlign="center">
-                  <Text as="p" variant="bodySm" tone="subdued">
-                    {poolItems.length} {itemLabel} selected
-                  </Text>
+                  <BlockStack gap="050">
+                    <Text as="p" variant="bodySm" tone="subdued">
+                      {poolItems.length} {itemLabel} selected
+                    </Text>
+                    <Text as="p" variant="bodySm" tone="subdued">
+                      AI generations used: {aiUsage.used}/{aiUsage.limit}
+                    </Text>
+                  </BlockStack>
                   <Button
                     variant="primary"
                     tone="success"
@@ -1026,9 +1069,14 @@ export default function AiWizard() {
 
                 {/* Regenerate with feedback */}
                 <BlockStack gap="200">
-                  <Text as="p" variant="bodyMd" fontWeight="semibold">
-                    Want changes?
-                  </Text>
+                  <InlineStack align="space-between" blockAlign="center">
+                    <Text as="p" variant="bodyMd" fontWeight="semibold">
+                      Want changes?
+                    </Text>
+                    <Text as="span" variant="bodySm" tone="subdued">
+                      AI generations used: {aiUsage.used}/{aiUsage.limit}
+                    </Text>
+                  </InlineStack>
                   <TextField
                     label="Tell AI what to adjust"
                     labelHidden
@@ -1086,6 +1134,58 @@ export default function AiWizard() {
                     Apply to quiz
                   </Button>
                 </InlineStack>
+              </BlockStack>
+            </Card>
+          </BlockStack>
+        </Page>
+      </Frame>
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // STEP: limit — AI generation limit reached
+  // ═══════════════════════════════════════════════════════════════════════════
+  if (step === "limit") {
+    return (
+      <Frame>
+        <Page
+          backAction={{ content: "Back to quiz", url: `/app/quiz/${quizId}` }}
+          title="AI Quiz Wizard"
+          subtitle={quizTitle}
+        >
+          <BlockStack gap="400">
+            <Card>
+              <BlockStack gap="400">
+                <BlockStack gap="200">
+                  <Text as="h2" variant="headingLg">
+                    AI generation limit reached
+                  </Text>
+                  <Text as="p" tone="subdued">
+                    You've used all {aiUsage.limit} of your free AI quiz
+                    generations ({aiUsage.used}/{aiUsage.limit}).
+                  </Text>
+                </BlockStack>
+
+                <Banner tone="info" title="Need more generations?">
+                  <Text as="p">
+                    Contact us via live chat and we'll increase your limit for
+                    free — it only takes a minute.
+                  </Text>
+                </Banner>
+
+                <InlineStack gap="200">
+                  <Button variant="primary" onClick={openSupportChat}>
+                    Chat with support
+                  </Button>
+                  <Button url={`/app/quiz/${quizId}`}>Back to quiz</Button>
+                </InlineStack>
+
+                {allQuestions.length > 0 && (
+                  <Text as="p" variant="bodySm" tone="subdued">
+                    Your previously generated questions are still available —
+                    go back to review or apply them.
+                  </Text>
+                )}
               </BlockStack>
             </Card>
           </BlockStack>

@@ -36,20 +36,9 @@ import {
 
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import { PLANS, canCreateQuiz, getQuizLimitDisplay } from "../utils/plan-limits";
 
 export const loader = async ({ request }) => {
   const { session, admin } = await authenticate.admin(request);
-
-  // Get or create shop plan (defaults to "free")
-  let shopPlan = await prisma.shopPlan.findUnique({
-    where: { shop: session.shop },
-  });
-  if (!shopPlan) {
-    shopPlan = await prisma.shopPlan.create({
-      data: { shop: session.shop, plan: "free" },
-    });
-  }
 
   // Get shop currency from Shopify API
   let shopCurrency = "USD";
@@ -134,19 +123,9 @@ export const loader = async ({ request }) => {
     })
   );
 
-  const currentPlan = shopPlan.plan;
-  const quizCount = quizzesWithStats.length;
-  const canCreate = canCreateQuiz(currentPlan, quizCount);
-  const quizLimitDisplay = getQuizLimitDisplay(currentPlan, quizCount);
-  const planInfo = PLANS[currentPlan] || PLANS.free;
-
   return {
     quizzes: quizzesWithStats,
     shopCurrency,
-    currentPlan,
-    canCreateQuiz: canCreate,
-    quizLimitDisplay,
-    planInfo,
   };
 };
 
@@ -180,21 +159,16 @@ const getCurrencySymbol = (currencyCode) => {
 
 export default function Index() {
   const navigate = useNavigate();
-  const { quizzes, shopCurrency, currentPlan, canCreateQuiz, quizLimitDisplay, planInfo } = useLoaderData();
+  const { quizzes, shopCurrency } = useLoaderData();
   const currencySymbol = getCurrencySymbol(shopCurrency);
 
   // State
   const [showImageModal, setShowImageModal] = useState(false);
-  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [queryValue, setQueryValue] = useState("");
 
   // Handle create quiz click
   const handleCreateQuiz = () => {
-    if (canCreateQuiz) {
-      navigate("/app/quiz/new");
-    } else {
-      setShowUpgradeModal(true);
-    }
+    navigate("/app/quiz/new");
   };
 
   const { mode, setMode } = useSetIndexFiltersMode();
@@ -585,14 +559,9 @@ export default function Index() {
                       <Text variant="headingLg" as="h2">
                         Quizzes
                       </Text>
-                      <Badge tone="info">{quizLimitDisplay}</Badge>
+                      <Badge tone="info">{totalCount}</Badge>
                     </InlineStack>
                     <InlineStack gap="200">
-                      {currentPlan !== "growth" && (
-                        <Button onClick={() => navigate("/app/settings")}>
-                          Upgrade
-                        </Button>
-                      )}
                       <Button
                         variant="primary"
                         onClick={handleCreateQuiz}
@@ -658,36 +627,6 @@ export default function Index() {
         </Modal.Section>
       </Modal>
 
-      {/* Upgrade Modal */}
-      <Modal
-        open={showUpgradeModal}
-        onClose={() => setShowUpgradeModal(false)}
-        title="Upgrade to create more quizzes"
-        primaryAction={{
-          content: "View plans",
-          onAction: () => {
-            setShowUpgradeModal(false);
-            navigate("/app/settings");
-          },
-        }}
-        secondaryActions={[
-          {
-            content: "Cancel",
-            onAction: () => setShowUpgradeModal(false),
-          },
-        ]}
-      >
-        <Modal.Section>
-          <BlockStack gap="400">
-            <Text as="p">
-              You've reached the limit of {planInfo.quizLimit} quiz{planInfo.quizLimit !== 1 ? "es" : ""} on the {planInfo.name} plan.
-            </Text>
-            <Text as="p">
-              Upgrade to create more quizzes and unlock the full potential of Quizza.
-            </Text>
-          </BlockStack>
-        </Modal.Section>
-      </Modal>
     </Page>
   );
 }

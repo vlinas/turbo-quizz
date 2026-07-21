@@ -8,13 +8,8 @@ import {
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
 import { restResources } from "@shopify/shopify-api/rest/admin/2023-10";
 import prisma from "./db.server";
-import { BillingInterval } from "@shopify/shopify-api";
 import { identifyShopWithMantle } from "./utils/mantle.server";
 import { notifyAppInstalled } from "./utils/discord.server";
-
-// Plan names for billing - must match App Store listing handles
-export const PLAN_STARTER = "starter";
-export const PLAN_GROWTH = "growth";
 
 const shopify = shopifyApp({
   apiKey: process.env.SHOPIFY_API_KEY,
@@ -27,18 +22,6 @@ const shopify = shopifyApp({
   distribution: AppDistribution.AppStore,
   isEmbeddedApp: true,
   restResources,
-  billing: {
-    [PLAN_STARTER]: {
-      amount: 12.99,
-      currencyCode: "USD",
-      interval: BillingInterval.Every30Days,
-    },
-    [PLAN_GROWTH]: {
-      amount: 49.99,
-      currencyCode: "USD",
-      interval: BillingInterval.Every30Days,
-    },
-  },
   webhooks: {
     APP_UNINSTALLED: {
       deliveryMethod: DeliveryMethod.Http,
@@ -72,9 +55,7 @@ const shopify = shopifyApp({
         const result = await shopify.registerWebhooks({ session });
         console.log('[afterAuth] Webhook registration result:', JSON.stringify(result, null, 2));
 
-        // Check if shop already has an active subscription
-        console.log('[afterAuth] Checking for existing subscription');
-        const subscriptionResult = await admin.graphql(
+        const shopResult = await admin.graphql(
           `#graphql
           query {
             shop {
@@ -82,28 +63,11 @@ const shopify = shopifyApp({
               name
               email
             }
-            app {
-              installation {
-                activeSubscriptions {
-                  id
-                  name
-                  status
-                }
-              }
-            }
           }`
         );
 
-        const subscriptionData = await subscriptionResult.json();
-        const shopData = subscriptionData.data?.shop;
-        const activeSubscriptions = subscriptionData.data?.app?.installation?.activeSubscriptions || [];
-        const hasActiveSubscription = activeSubscriptions.some(sub => sub.status === 'ACTIVE');
-
-        if (!hasActiveSubscription) {
-          console.log('[afterAuth] No active subscription found - billing will be required when accessing app');
-        } else {
-          console.log('[afterAuth] Active subscription found:', activeSubscriptions[0].name);
-        }
+        const shopResultData = await shopResult.json();
+        const shopData = shopResultData.data?.shop;
 
         // Identify shop with Mantle for analytics (production only)
         if (shopData) {
@@ -117,8 +81,8 @@ const shopify = shopifyApp({
             name: shopData.name,
             email: shopData.email,
             customFields: {
-              has_subscription: hasActiveSubscription,
-              subscription_name: hasActiveSubscription ? activeSubscriptions[0].name : 'free',
+              has_subscription: false,
+              subscription_name: 'free',
             },
           });
 

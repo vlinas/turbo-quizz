@@ -270,12 +270,12 @@ async function handleAnswer(data) {
     });
   }
 
-  // Verify session exists
+  // Verify session exists and belongs to the quiz being answered
   const session = await prisma.quizSession.findUnique({
     where: { session_id },
   });
 
-  if (!session) {
+  if (!session || session.quiz_id !== parsedQuizId) {
     return json({
       success: false,
       error: "Session not found"
@@ -293,7 +293,15 @@ async function handleAnswer(data) {
     },
   });
 
-  if (!answer) {
+  // Answer must belong to the given question, and that question must belong
+  // to the session's quiz and shop — prevents recording answers across
+  // quizzes/shops (IDOR)
+  if (
+    !answer ||
+    answer.question.question_id !== question_id ||
+    answer.question.quiz_id !== session.quiz_id ||
+    answer.question.shop !== session.shop
+  ) {
     return json({
       success: false,
       error: "Answer not found"
@@ -363,7 +371,31 @@ async function handleComplete(data) {
     });
   }
 
-  // Update session
+  // Verify session exists before updating (avoids throwing on bogus IDs)
+  const existing = await prisma.quizSession.findUnique({
+    where: { session_id },
+  });
+
+  if (!existing) {
+    return json({
+      success: false,
+      error: "Session not found"
+    }, {
+      status: 404,
+      headers: corsHeaders
+    });
+  }
+
+  // Idempotent: don't double-count completions
+  if (existing.is_completed) {
+    return json({
+      success: true,
+      message: "Quiz session already completed"
+    }, {
+      headers: corsHeaders
+    });
+  }
+
   const session = await prisma.quizSession.update({
     where: { session_id },
     data: {

@@ -569,7 +569,12 @@
         const response = await fetch(`${this.appUrl}/api/ai/product-match`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ answers: answersContext, pool, poolType, maxResults: 4 }),
+          body: JSON.stringify({
+            answers: answersContext,
+            quizId: this.quizId,
+            shop: this.quiz.shop,
+            maxResults: 4,
+          }),
         });
         if (!response.ok) throw new Error('Match failed');
         const data = await response.json();
@@ -644,7 +649,8 @@
           body: JSON.stringify({
             answers: answersContext,
             products,
-            quizTitle: this.quiz.title || '',
+            quizId: this.quizId,
+            shop: this.quiz.shop,
           }),
         });
 
@@ -707,7 +713,7 @@
           body: JSON.stringify({
             answers: answersContext,
             products,
-            quizTitle: this.quiz.quiz_title || this.quiz.title || '',
+            quizId: this.quizId,
             shop: this.quiz.shop,
           }),
         });

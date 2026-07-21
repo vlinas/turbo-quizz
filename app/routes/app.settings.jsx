@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { json, redirect } from "@remix-run/node";
-import { Form, useActionData, useLoaderData, useNavigate, useNavigation, useSubmit } from "@remix-run/react";
+import { Form, useActionData, useLoaderData, useNavigate, useNavigation } from "@remix-run/react";
 import {
   Page,
   Layout,
@@ -9,7 +9,6 @@ import {
   Button,
   BlockStack,
   InlineStack,
-  InlineGrid,
   Badge,
   Toast,
   Frame,
@@ -21,27 +20,13 @@ import {
   Modal,
   ProgressBar,
 } from "@shopify/polaris";
-import {
-  CheckCircleIcon,
-  ChatIcon,
-  CheckIcon,
-} from "@shopify/polaris-icons";
-import { authenticate, PLAN_STARTER, PLAN_GROWTH } from "../shopify.server";
+import { ChatIcon } from "@shopify/polaris-icons";
+import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import { PLANS, getQuizLimit, getQuizLimitDisplay } from "../utils/plan-limits";
+import { getAiUsage } from "../utils/ai-usage.server";
 
 export const loader = async ({ request }) => {
-  const { admin, session, billing } = await authenticate.admin(request);
-
-  // Get shop's current plan from database
-  let shopPlan = await prisma.shopPlan.findUnique({
-    where: { shop: session.shop },
-  });
-  if (!shopPlan) {
-    shopPlan = await prisma.shopPlan.create({
-      data: { shop: session.shop, plan: "free" },
-    });
-  }
+  const { session } = await authenticate.admin(request);
 
   // Get quiz count for usage display
   const quizCount = await prisma.quiz.count({
@@ -50,55 +35,6 @@ export const loader = async ({ request }) => {
       deleted_at: null,
     },
   });
-
-  // Get subscription info from Shopify
-  const result = await admin.graphql(
-    `#graphql
-    query Shop {
-      app {
-        installation {
-          activeSubscriptions {
-            id
-            name
-            createdAt
-            status
-            currentPeriodEnd
-            test
-          }
-        }
-      }
-    }`,
-    { variables: {} }
-  );
-
-  const resultJson = await result.json();
-  const { activeSubscriptions } = resultJson.data.app.installation;
-
-  let activeSubscription = null;
-  if (activeSubscriptions.length > 0) {
-    activeSubscription = activeSubscriptions.find((sub) => sub.status === "ACTIVE");
-  }
-
-  // Sync plan from Shopify subscription if there's a mismatch
-  // This handles cases where the webhook wasn't received
-  if (activeSubscription) {
-    const subscriptionNameLower = activeSubscription.name?.toLowerCase();
-    let expectedPlan = "free";
-    if (subscriptionNameLower === "starter") {
-      expectedPlan = "starter";
-    } else if (subscriptionNameLower === "growth") {
-      expectedPlan = "growth";
-    }
-
-    // Update database if it doesn't match Shopify
-    if (expectedPlan !== "free" && shopPlan.plan !== expectedPlan) {
-      console.log(`[Settings] Syncing plan from Shopify: ${shopPlan.plan} -> ${expectedPlan} for ${session.shop}`);
-      shopPlan = await prisma.shopPlan.update({
-        where: { shop: session.shop },
-        data: { plan: expectedPlan },
-      });
-    }
-  }
 
   // Get shop settings including custom CSS
   let shopSettings = await prisma.shopSettings.findUnique({
@@ -114,21 +50,23 @@ export const loader = async ({ request }) => {
     });
   }
 
+  const aiUsage = await getAiUsage(session.shop);
+
   return json({
     shop: session.shop,
-    currentPlan: shopPlan.plan,
     quizCount,
-    quizLimit: getQuizLimit(shopPlan.plan),
-    activeSubscription,
     customCss: shopSettings.customCss || "",
-    plans: PLANS,
+    aiUsage: {
+      used: aiUsage.generations_used,
+      limit: aiUsage.generation_limit,
+    },
   });
 };
 
 export const action = async ({ request }) => {
   const formData = await request.formData();
   const _action = formData.get("_action");
-  const { billing, session } = await authenticate.admin(request);
+  const { session } = await authenticate.admin(request);
 
   try {
     if (_action === "saveCustomCss") {
@@ -144,45 +82,6 @@ export const action = async ({ request }) => {
       });
 
       return json({ customCssSaved: true });
-
-    } else if (_action === "upgradePlan") {
-      const targetPlan = formData.get("targetPlan");
-
-      // Skip billing for staging/dev
-      const skipBilling = process.env.SKIP_BILLING === 'true';
-      if (skipBilling) {
-        // Just update the plan in database for testing
-        await prisma.shopPlan.upsert({
-          where: { shop: session.shop },
-          update: { plan: targetPlan },
-          create: { shop: session.shop, plan: targetPlan },
-        });
-        return redirect("/app/settings");
-      }
-
-      const isTest = process.env.BILLING_TEST_MODE !== 'false';
-      const planName = targetPlan === "starter" ? PLAN_STARTER : PLAN_GROWTH;
-
-      // Request billing - this will redirect to Shopify payment page
-      await billing.request({
-        plan: planName,
-        isTest,
-        returnUrl: `https://${session.shop}/admin/apps/${process.env.SHOPIFY_API_KEY}/app/settings?upgraded=true`,
-      });
-
-    } else if (_action === "downgradePlan") {
-      const targetPlan = formData.get("targetPlan");
-
-      // For downgrade, we need to cancel the current subscription
-      // The webhook will handle updating the plan when subscription is cancelled
-      // For now, just update the database - merchant manages subscription in Shopify Admin
-      await prisma.shopPlan.upsert({
-        where: { shop: session.shop },
-        update: { plan: targetPlan },
-        create: { shop: session.shop, plan: targetPlan },
-      });
-
-      return json({ planUpdated: true, newPlan: targetPlan });
     }
   } catch (error) {
     if (error instanceof Response) {
@@ -195,23 +94,19 @@ export const action = async ({ request }) => {
   return redirect("/app/settings");
 };
 
-export default function BillingPage() {
-  const {
-    shop,
-    currentPlan,
-    quizCount,
-    quizLimit,
-    activeSubscription,
-    customCss,
-    plans
-  } = useLoaderData();
+function openSupportChat() {
+  if (typeof window !== "undefined" && window.Tawk_API?.maximize) {
+    window.Tawk_API.maximize();
+  }
+}
+
+export default function SettingsPage() {
+  const { quizCount, customCss, aiUsage } = useLoaderData();
   const actionData = useActionData();
   const navigate = useNavigate();
   const navigation = useNavigation();
-  const submit = useSubmit();
 
   const [showCssSavedToast, setShowCssSavedToast] = useState(false);
-  const [showPlanUpdatedToast, setShowPlanUpdatedToast] = useState(false);
   const [showErrorBanner, setShowErrorBanner] = useState(false);
   const [showImageModal, setShowImageModal] = useState(false);
   const [customCssValue, setCustomCssValue] = useState(customCss);
@@ -224,9 +119,6 @@ export default function BillingPage() {
     if (actionData?.customCssSaved) {
       setShowCssSavedToast(true);
     }
-    if (actionData?.planUpdated) {
-      setShowPlanUpdatedToast(true);
-    }
     if (actionData?.error) {
       setShowErrorBanner(true);
     }
@@ -235,61 +127,12 @@ export default function BillingPage() {
   const isSubmitting = navigation.state === "submitting";
 
   const toggleCssSavedToast = useCallback(() => setShowCssSavedToast(false), []);
-  const togglePlanUpdatedToast = useCallback(() => setShowPlanUpdatedToast(false), []);
 
-  const handlePlanChange = (targetPlan) => {
-    if (targetPlan === currentPlan) return;
-
-    const planOrder = { free: 0, starter: 1, growth: 2 };
-    const isUpgrade = planOrder[targetPlan] > planOrder[currentPlan];
-
-    submit(
-      {
-        _action: isUpgrade ? "upgradePlan" : "downgradePlan",
-        targetPlan
-      },
-      { method: "post" }
-    );
-  };
-
-  // Calculate usage percentage for progress bar
-  const usagePercentage = quizLimit === Infinity ? 0 : Math.min((quizCount / quizLimit) * 100, 100);
-
-  // Build plan cards with current state
-  const planCards = [
-    {
-      key: "free",
-      ...plans.free,
-      isCurrent: currentPlan === "free",
-      buttonText: currentPlan === "free" ? "Current plan" : "Downgrade to Free",
-      buttonDisabled: currentPlan === "free",
-      buttonTone: currentPlan === "free" ? undefined : "critical",
-    },
-    {
-      key: "starter",
-      ...plans.starter,
-      isCurrent: currentPlan === "starter",
-      buttonText: currentPlan === "starter" ? "Current plan" :
-                  currentPlan === "growth" ? "Downgrade to Starter" : "Upgrade to Starter",
-      buttonDisabled: currentPlan === "starter",
-      buttonTone: currentPlan === "starter" ? undefined :
-                  currentPlan === "growth" ? "critical" : undefined,
-      buttonVariant: currentPlan === "free" ? "primary" : undefined,
-    },
-    {
-      key: "growth",
-      ...plans.growth,
-      isCurrent: currentPlan === "growth",
-      buttonText: currentPlan === "growth" ? "Current plan" : "Upgrade to Growth",
-      buttonDisabled: currentPlan === "growth",
-      buttonVariant: currentPlan !== "growth" ? "primary" : undefined,
-      recommended: true,
-    },
-  ];
+  const aiUsagePercentage = Math.min((aiUsage.used / aiUsage.limit) * 100, 100);
 
   return (
     <Frame>
-      <Page fullWidth title="Billing & Settings">
+      <Page fullWidth title="Settings">
         <Layout>
           <Layout.Section>
             <BlockStack gap="500">
@@ -304,207 +147,63 @@ export default function BillingPage() {
                 </Banner>
               )}
 
-              {/* Current Plan Overview */}
+              {/* Plan / Usage Overview */}
               <Card>
                 <BlockStack gap="400">
                   <InlineStack align="space-between" blockAlign="center">
-                    <BlockStack gap="200">
-                      <InlineStack gap="300" blockAlign="center">
-                        <Text as="h2" variant="headingLg">
-                          Your Plan
-                        </Text>
-                        <Badge tone={currentPlan === "free" ? "info" : "success"} size="large">
-                          {plans[currentPlan]?.name || "Free"}
-                        </Badge>
-                      </InlineStack>
-                    </BlockStack>
+                    <InlineStack gap="300" blockAlign="center">
+                      <Text as="h2" variant="headingLg">
+                        Your Plan
+                      </Text>
+                      <Badge tone="success" size="large">Free</Badge>
+                    </InlineStack>
                     <Box>
                       <Text as="p" variant="heading2xl" alignment="end">
-                        ${plans[currentPlan]?.price || 0}
+                        $0
                       </Text>
                       <Text as="p" tone="subdued" alignment="end">
-                        {plans[currentPlan]?.price > 0 ? "per month" : "forever free"}
+                        forever free
                       </Text>
                     </Box>
                   </InlineStack>
 
                   <Divider />
 
-                  {/* Usage Stats - only show for limited plans (Infinity becomes null in JSON) */}
-                  {quizLimit !== null && quizLimit !== Infinity && (
-                    <BlockStack gap="300">
-                      <InlineStack align="space-between">
-                        <Text as="p" variant="bodyMd">Quiz usage</Text>
-                        <Text as="p" variant="bodyMd" fontWeight="semibold">
-                          {quizCount} / {quizLimit}
-                        </Text>
-                      </InlineStack>
-                      <ProgressBar
-                        progress={usagePercentage}
-                        tone={usagePercentage >= 100 ? "critical" : usagePercentage >= 80 ? "warning" : "primary"}
-                        size="small"
-                      />
-                      {quizCount >= quizLimit && (
-                        <Banner tone="warning">
-                          <Text as="p">You've reached your quiz limit. Upgrade to create more quizzes.</Text>
-                        </Banner>
-                      )}
-                    </BlockStack>
-                  )}
-
-                  {/* Subscription Details (if on paid plan) */}
-                  {activeSubscription && (
-                    <>
-                      <Divider />
-                      <InlineGrid columns={{ xs: 1, sm: 3 }} gap="400">
-                        <Box>
-                          <BlockStack gap="100" inlineAlign="start">
-                            <InlineStack gap="200" blockAlign="center">
-                            <Text as="p" variant="bodySm" tone="subdued">Active Plan:</Text>
-                            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                              <Icon source={CheckCircleIcon} tone="success" />
-                              <Text as="span" variant="bodyMd" fontWeight="semibold">
-                                {plans[currentPlan]?.name || "Free"}
-                              </Text>
-                            </div>
-                            </InlineStack>
-                          </BlockStack>
-                        </Box>
-                        <Box>
-                          <BlockStack gap="100">
-                            <Text as="p" variant="bodySm" tone="subdued">Billing Cycle</Text>
-                            <Text as="p" variant="bodyMd" fontWeight="semibold">Monthly</Text>
-                          </BlockStack>
-                        </Box>
-                        {activeSubscription.currentPeriodEnd && (
-                          <Box>
-                            <BlockStack gap="100">
-                              <Text as="p" variant="bodySm" tone="subdued">Next Billing</Text>
-                              <Text as="p" variant="bodyMd" fontWeight="semibold">
-                                {new Date(activeSubscription.currentPeriodEnd).toLocaleDateString('en-US', {
-                                  month: 'short',
-                                  day: 'numeric',
-                                  year: 'numeric'
-                                })}
-                              </Text>
-                            </BlockStack>
-                          </Box>
-                        )}
-                      </InlineGrid>
-                    </>
-                  )}
-                </BlockStack>
-              </Card>
-
-              {/* Plan Selection */}
-              <Card>
-                <BlockStack gap="400">
-                  <Text as="h2" variant="headingLg">
-                    Available Plans
-                  </Text>
-                  <Text as="p" tone="subdued">
-                    Choose the plan that best fits your needs
-                  </Text>
-
-                  <Divider />
-
-                  <InlineGrid columns={{ xs: 1, md: 3 }} gap="400">
-                    {planCards.map((plan) => (
-                      <Box
-                        key={plan.key}
-                        padding="400"
-                        background="bg-surface"
-                        borderRadius="200"
-                        borderWidth={plan.isCurrent ? "050" : "025"}
-                        borderColor={plan.isCurrent ? "border-success" : "border"}
-                      >
-                        <BlockStack gap="300">
-                          {/* Plan Header */}
-                          <InlineStack align="space-between" blockAlign="center">
-                            <Text as="h3" variant="headingMd">{plan.name}</Text>
-                            <InlineStack gap="200">
-                              {plan.recommended && !plan.isCurrent && (
-                                <Badge tone="info">Recommended</Badge>
-                              )}
-                              {plan.isCurrent && (
-                                <Badge tone="success">Current</Badge>
-                              )}
-                            </InlineStack>
+                  <BlockStack gap="300">
+                    <InlineStack align="space-between">
+                      <Text as="p" variant="bodyMd">Quizzes created</Text>
+                      <Text as="p" variant="bodyMd" fontWeight="semibold">
+                        {quizCount}
+                      </Text>
+                    </InlineStack>
+                    <InlineStack align="space-between">
+                      <Text as="p" variant="bodyMd">AI quiz generations</Text>
+                      <Text as="p" variant="bodyMd" fontWeight="semibold">
+                        {aiUsage.used} / {aiUsage.limit}
+                      </Text>
+                    </InlineStack>
+                    <ProgressBar
+                      progress={aiUsagePercentage}
+                      tone={aiUsagePercentage >= 100 ? "critical" : aiUsagePercentage >= 80 ? "warning" : "primary"}
+                      size="small"
+                    />
+                    {aiUsage.used >= aiUsage.limit ? (
+                      <Banner tone="info" title="AI generation limit reached">
+                        <BlockStack gap="200">
+                          <Text as="p">
+                            Contact us via live chat and we'll increase your limit for free.
+                          </Text>
+                          <InlineStack>
+                            <Button onClick={openSupportChat}>Chat with support</Button>
                           </InlineStack>
-
-                          {/* Price */}
-                          <BlockStack gap="100">
-                            <InlineStack gap="100" blockAlign="baseline">
-                              <Text as="span" variant="heading2xl">${plan.price}</Text>
-                              {plan.price > 0 && (
-                                <Text as="span" variant="bodySm" tone="subdued">/ month</Text>
-                              )}
-                            </InlineStack>
-                            {plan.yearlyPrice > 0 && plan.yearlySavings && (
-                              <Text as="p" variant="bodySm" tone="success">
-                                or ${plan.yearlyPrice}/year and save {plan.yearlySavings}%
-                              </Text>
-                            )}
-                            {plan.price === 0 && (
-                              <Text as="p" variant="bodySm" tone="subdued">
-                                Forever free
-                              </Text>
-                            )}
-                          </BlockStack>
-
-                          <Divider />
-
-                          {/* Features */}
-                          <BlockStack gap="200">
-                            {plan.features.map((feature, index) => (
-                              <InlineStack key={index} gap="200" blockAlign="start">
-                                <Box minWidth="16px">
-                                  <Icon source={CheckIcon} tone="success" />
-                                </Box>
-                                <Text as="span" variant="bodySm">{feature}</Text>
-                              </InlineStack>
-                            ))}
-                          </BlockStack>
-
-                          {/* Action Button */}
-                          <Box paddingBlockStart="200">
-                            <Button
-                              variant={plan.buttonVariant}
-                              tone={plan.buttonTone}
-                              disabled={plan.buttonDisabled}
-                              onClick={() => handlePlanChange(plan.key)}
-                              fullWidth
-                              loading={isSubmitting}
-                            >
-                              {plan.buttonText}
-                            </Button>
-                          </Box>
                         </BlockStack>
-                      </Box>
-                    ))}
-                  </InlineGrid>
-
-                  {/* Manage Subscription Link */}
-                  {currentPlan !== "free" && (
-                    <>
-                      <Divider />
-                      <BlockStack gap="200">
-                        <Text as="p" variant="bodySm" tone="subdued">
-                          To cancel your subscription or update payment methods, visit your Shopify Admin billing settings.
-                        </Text>
-                        <InlineStack align="start">
-                          <Button
-                            onClick={() => {
-                              window.open(`https://${shop}/admin/settings/billing`, '_top');
-                            }}
-                            variant="plain"
-                          >
-                            Manage in Shopify Admin
-                          </Button>
-                        </InlineStack>
-                      </BlockStack>
-                    </>
-                  )}
+                      </Banner>
+                    ) : (
+                      <Text as="p" variant="bodySm" tone="subdued">
+                        Need more AI generations? Contact support via live chat to increase your limit — free.
+                      </Text>
+                    )}
+                  </BlockStack>
                 </BlockStack>
               </Card>
 
@@ -705,6 +404,9 @@ export default function BillingPage() {
                     <Text as="p" variant="bodyMd">
                       Need help with setup or have questions?
                     </Text>
+                    <InlineStack>
+                      <Button onClick={openSupportChat}>Chat with us</Button>
+                    </InlineStack>
                     <Box paddingBlockStart="200">
                       <BlockStack gap="200">
                         <Text as="p" variant="bodySm" fontWeight="semibold">Contact us:</Text>
@@ -722,14 +424,6 @@ export default function BillingPage() {
           <Toast
             content="Custom CSS saved successfully"
             onDismiss={toggleCssSavedToast}
-            duration={4500}
-          />
-        )}
-
-        {showPlanUpdatedToast && (
-          <Toast
-            content={`Plan updated to ${actionData?.newPlan || 'new plan'}`}
-            onDismiss={togglePlanUpdatedToast}
             duration={4500}
           />
         )}

@@ -1,27 +1,34 @@
+import { authenticate } from "../shopify.server";
 import { getClaudeClient } from "../utils/claude.server";
+import { getAiUsage, incrementAiUsage } from "../utils/ai-usage.server";
 
 // Vision-capable model for wizard — analyzes product images + text
 const WIZARD_MODEL = "gpt-4o";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
-};
+const jsonHeaders = { "Content-Type": "application/json" };
 
-export async function loader({ request }) {
-  if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: corsHeaders });
-  }
+export async function loader() {
   return new Response(JSON.stringify({ error: "Method not allowed" }), {
     status: 405,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: jsonHeaders,
   });
 }
 
 export async function action({ request }) {
-  if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: corsHeaders });
+  const { session } = await authenticate.admin(request);
+  const shop = session.shop;
+
+  // Enforce per-shop AI generation limit
+  const usage = await getAiUsage(shop);
+  if (usage.generations_used >= usage.generation_limit) {
+    return new Response(
+      JSON.stringify({
+        error: "limit_reached",
+        used: usage.generations_used,
+        limit: usage.generation_limit,
+      }),
+      { status: 429, headers: jsonHeaders }
+    );
   }
 
   let body;
@@ -30,7 +37,7 @@ export async function action({ request }) {
   } catch {
     return new Response(JSON.stringify({ error: "Invalid JSON" }), {
       status: 400,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
+      headers: jsonHeaders,
     });
   }
 
@@ -39,7 +46,7 @@ export async function action({ request }) {
   if (!pool || pool.length === 0) {
     return new Response(JSON.stringify({ error: "Pool is required" }), {
       status: 400,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
+      headers: jsonHeaders,
     });
   }
 
@@ -209,7 +216,17 @@ Other rules:
           send({ type: "analysis", text: result.analysis });
         }
 
-        send({ type: "result", quiz: { ...result, questions: processedQuestions } });
+        // Count only successful generations against the limit
+        const updatedUsage = await incrementAiUsage(shop);
+
+        send({
+          type: "result",
+          quiz: { ...result, questions: processedQuestions },
+          usage: {
+            used: updatedUsage.generations_used,
+            limit: updatedUsage.generation_limit,
+          },
+        });
         controller.enqueue(encoder.encode("data: [DONE]\n\n"));
       } catch (err) {
         clearInterval(heartbeat);
@@ -224,7 +241,6 @@ Other rules:
 
   return new Response(sseStream, {
     headers: {
-      ...corsHeaders,
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
       "Connection": "keep-alive",
