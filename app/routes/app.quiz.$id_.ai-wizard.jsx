@@ -18,7 +18,9 @@ import {
   Thumbnail,
   Frame,
   Toast,
+  ButtonGroup,
 } from "@shopify/polaris";
+import { PlusIcon } from "@shopify/polaris-icons";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { getAiUsage } from "../utils/ai-usage.server";
@@ -384,6 +386,8 @@ export default function AiWizard() {
   // ═══════════════════════════════════════════════════════════════════════════
   if (step === "pool-select") {
     const maxItems = poolType === "products" ? 20 : 10;
+    const pickItems =
+      poolType === "products" ? handlePickProducts : handlePickCollections;
     return (
       <Frame>
         <Page
@@ -407,102 +411,134 @@ export default function AiWizard() {
                 </BlockStack>
 
                 {/* Products / Collections toggle */}
-                <InlineStack gap="200">
+                <ButtonGroup variant="segmented">
                   <Button
-                    variant={poolType === "products" ? "primary" : "secondary"}
+                    pressed={poolType === "products"}
                     onClick={() =>
                       poolType !== "products" && handlePoolTypeChange("products")
                     }
-                    size="slim"
                   >
                     Products
                   </Button>
                   <Button
-                    variant={
-                      poolType === "collections" ? "primary" : "secondary"
-                    }
+                    pressed={poolType === "collections"}
                     onClick={() =>
                       poolType !== "collections" &&
                       handlePoolTypeChange("collections")
                     }
-                    size="slim"
                   >
                     Collections
                   </Button>
-                </InlineStack>
+                </ButtonGroup>
 
-                {/* Picker button */}
-                <InlineStack gap="200" blockAlign="center">
-                  <Button
-                    onClick={
-                      poolType === "products"
-                        ? handlePickProducts
-                        : handlePickCollections
-                    }
-                    disabled={poolItems.length >= maxItems || enriching}
+                {poolItems.length === 0 ? (
+                  /* Empty state — prominent picker */
+                  <div
+                    style={{
+                      border: "2px dashed var(--p-color-border)",
+                      borderRadius: "12px",
+                      padding: "40px 24px",
+                      textAlign: "center",
+                    }}
                   >
-                    {poolItems.length === 0
-                      ? `Select ${itemLabel}`
-                      : `Edit ${itemLabel} (${poolItems.length}/${maxItems} selected)`}
-                  </Button>
-                  {enriching && (
-                    <InlineStack gap="100" blockAlign="center">
-                      <Spinner size="small" />
-                      <Text as="span" variant="bodySm" tone="subdued">
-                        Loading product details…
+                    <BlockStack gap="300" inlineAlign="center">
+                      <Text as="p" variant="bodyMd" tone="subdued">
+                        No {itemLabel} selected yet. Pick 2–{maxItems}{" "}
+                        {itemLabel} for AI to analyze.
                       </Text>
-                    </InlineStack>
-                  )}
-                </InlineStack>
-
-                {/* Selected items list */}
-                {poolItems.length > 0 && (
-                  <BlockStack gap="200">
-                    <Text as="p" variant="bodySm" tone="subdued">
-                      {poolItems.length} {itemLabel} selected
-                    </Text>
-                    {poolItems.map((item) => (
-                      <InlineStack
-                        key={item.id}
-                        align="space-between"
-                        blockAlign="center"
+                      <Button
+                        variant="primary"
+                        tone="success"
+                        size="large"
+                        icon={PlusIcon}
+                        onClick={pickItems}
+                        loading={enriching}
                       >
-                        <InlineStack gap="200" blockAlign="center">
-                          {item.image ? (
-                            <img
-                              src={item.image}
-                              alt={item.title}
-                              style={{
-                                width: 32,
-                                height: 32,
-                                objectFit: "cover",
-                                borderRadius: 4,
-                              }}
-                            />
-                          ) : (
-                            <div
-                              style={{
-                                width: 32,
-                                height: 32,
-                                background: "#e8e8e8",
-                                borderRadius: 4,
-                              }}
-                            />
-                          )}
-                          <Text as="span" variant="bodyMd">
-                            {item.title}
-                          </Text>
-                        </InlineStack>
-                        <Button
-                          variant="plain"
-                          tone="critical"
-                          size="slim"
-                          onClick={() => handleRemovePoolItem(item.id)}
-                        >
-                          Remove
-                        </Button>
+                        Select {itemLabel}
+                      </Button>
+                    </BlockStack>
+                  </div>
+                ) : (
+                  /* Selected items */
+                  <BlockStack gap="300">
+                    <InlineStack align="space-between" blockAlign="center">
+                      <InlineStack gap="200" blockAlign="center">
+                        <Badge tone="success">
+                          {`${poolItems.length}/${maxItems}`}
+                        </Badge>
+                        <Text as="span" variant="bodySm" tone="subdued">
+                          {itemLabel} selected
+                        </Text>
+                        {enriching && (
+                          <InlineStack gap="100" blockAlign="center">
+                            <Spinner size="small" />
+                            <Text as="span" variant="bodySm" tone="subdued">
+                              Loading details…
+                            </Text>
+                          </InlineStack>
+                        )}
                       </InlineStack>
-                    ))}
+                      <Button
+                        variant="primary"
+                        tone="success"
+                        icon={PlusIcon}
+                        onClick={pickItems}
+                        disabled={enriching}
+                      >
+                        Edit {itemLabel}
+                      </Button>
+                    </InlineStack>
+                    <Box
+                      borderWidth="025"
+                      borderColor="border"
+                      borderRadius="200"
+                      padding="300"
+                    >
+                      <BlockStack gap="200">
+                        {poolItems.map((item) => (
+                          <InlineStack
+                            key={item.id}
+                            align="space-between"
+                            blockAlign="center"
+                          >
+                            <InlineStack gap="200" blockAlign="center">
+                              {item.image ? (
+                                <img
+                                  src={item.image}
+                                  alt={item.title}
+                                  style={{
+                                    width: 32,
+                                    height: 32,
+                                    objectFit: "cover",
+                                    borderRadius: 4,
+                                  }}
+                                />
+                              ) : (
+                                <div
+                                  style={{
+                                    width: 32,
+                                    height: 32,
+                                    background: "#e8e8e8",
+                                    borderRadius: 4,
+                                  }}
+                                />
+                              )}
+                              <Text as="span" variant="bodyMd">
+                                {item.title}
+                              </Text>
+                            </InlineStack>
+                            <Button
+                              variant="plain"
+                              tone="critical"
+                              size="slim"
+                              onClick={() => handleRemovePoolItem(item.id)}
+                            >
+                              Remove
+                            </Button>
+                          </InlineStack>
+                        ))}
+                      </BlockStack>
+                    </Box>
                   </BlockStack>
                 )}
 
