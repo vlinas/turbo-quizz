@@ -565,6 +565,7 @@ export default function AiWizard() {
                 </InlineStack>
               </BlockStack>
             </Card>
+            <Box paddingBlockEnd="800" />
           </BlockStack>
         </Page>
       </Frame>
@@ -665,6 +666,7 @@ export default function AiWizard() {
                 </InlineStack>
               </BlockStack>
             </Card>
+            <Box paddingBlockEnd="800" />
           </BlockStack>
         </Page>
       </Frame>
@@ -767,6 +769,7 @@ export default function AiWizard() {
                 </InlineStack>
               </BlockStack>
             </Card>
+            <Box paddingBlockEnd="800" />
           </BlockStack>
         </Page>
       </Frame>
@@ -1016,6 +1019,7 @@ export default function AiWizard() {
                 })}
               </BlockStack>
             </Card>
+            <Box paddingBlockEnd="800" />
           </BlockStack>
         </Page>
       </Frame>
@@ -1172,6 +1176,7 @@ export default function AiWizard() {
                 </InlineStack>
               </BlockStack>
             </Card>
+            <Box paddingBlockEnd="800" />
           </BlockStack>
         </Page>
       </Frame>
@@ -1224,6 +1229,7 @@ export default function AiWizard() {
                 )}
               </BlockStack>
             </Card>
+            <Box paddingBlockEnd="800" />
           </BlockStack>
         </Page>
       </Frame>
@@ -1249,6 +1255,7 @@ export default function AiWizard() {
         >
           {error || "Something went wrong. Please try again."}
         </Banner>
+        <Box paddingBlockEnd="800" />
       </Page>
     </Frame>
   );
