@@ -537,7 +537,7 @@ export default function Index() {
       fullWidth
       secondaryActions={[
         {
-          content: "Billing & Settings",
+          content: "Settings",
           onAction: () => navigate("/app/settings"),
         },
       ]}
