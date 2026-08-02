@@ -9,7 +9,6 @@ import {
   Button,
   BlockStack,
   InlineStack,
-  Badge,
   Toast,
   Frame,
   Icon,
@@ -151,25 +150,12 @@ export default function SettingsPage() {
                 </Banner>
               )}
 
-              {/* Plan / Usage Overview */}
+              {/* Usage Overview */}
               <Card>
                 <BlockStack gap="400">
-                  <InlineStack align="space-between" blockAlign="center">
-                    <InlineStack gap="300" blockAlign="center">
-                      <Text as="h2" variant="headingLg">
-                        Your Plan
-                      </Text>
-                      <Badge tone="success" size="large">Free</Badge>
-                    </InlineStack>
-                    <Box>
-                      <Text as="p" variant="heading2xl" alignment="end">
-                        $0
-                      </Text>
-                      <Text as="p" tone="subdued" alignment="end">
-                        forever free
-                      </Text>
-                    </Box>
-                  </InlineStack>
+                  <Text as="h2" variant="headingLg">
+                    Usage
+                  </Text>
 
                   <Divider />
 

@@ -206,7 +206,7 @@ model AiUsage {
   id               Int      @id @default(autoincrement())
   shop             String   @unique
   generations_used Int      @default(0)
-  generation_limit Int      @default(3)
+  generation_limit Int      @default(10)
   created_at       DateTime @default(now())
   updated_at       DateTime @default(now()) @updatedAt
 }
